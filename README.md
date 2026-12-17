@@ -129,12 +129,17 @@ crate's tests. These native builds use [crate2nix](https://github.com/nix-commun
 lists them as omitted unless `--allow-import-from-derivation` is given. From Linux,
 `nix build .#gallica-tui-windows` and `.#gallica-gui-windows` cross compile
 self-contained Windows x86_64 executables (MinGW, plain cargo build, tests not
-run). Without Nix, any recent stable Rust (edition 2024) works:
+run). `scripts/release.sh` builds the release binaries and publishes them on
+GitHub (`--dry-run` to only build); its Linux binaries run without Nix, on
+glibc 2.28 or later. Without Nix, any recent stable Rust (edition 2024) works:
 
 ```sh
 cargo build
 cargo test
 ```
+
+The common tasks are in the `justfile`: `just` lists them, `just check` runs
+the formatting, lint and test checks. The Nix shell provides `just`.
 
 Tests run against a local mock server; nothing talks to the BnF.
 

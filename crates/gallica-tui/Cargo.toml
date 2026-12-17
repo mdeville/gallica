@@ -1,24 +1,24 @@
 [package]
-name = "gallica-tui"
-description = "Gallica bulk downloader: command line and terminal UI"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+	description = "Gallica bulk downloader: command line and terminal UI"
+	edition.workspace = true
+	license.workspace = true
+	name = "gallica-tui"
+	version.workspace = true
 
 [[bin]]
-name = "gallica"
-path = "src/main.rs"
+	name = "gallica"
+	path = "src/main.rs"
 
 [dependencies]
-gallica-core = { path = "../gallica-core" }
-clap.workspace = true
-indicatif.workspace = true
-ratatui.workspace = true
-crossterm.workspace = true
-futures.workspace = true
-tokio = { workspace = true, features = ["signal"] }
-tracing.workspace = true
+	clap.workspace = true
+	crossterm.workspace = true
+	futures.workspace = true
+	gallica-core = { path = "../gallica-core" }
+	indicatif.workspace = true
+	ratatui.workspace = true
+	tokio = { workspace = true, features = ["signal"] }
+	tracing.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
-wiremock = "0.6"
+	tempfile = "3"
+	wiremock = "0.6"

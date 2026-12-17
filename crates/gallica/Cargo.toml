@@ -1,24 +1,24 @@
 [package]
-name = "gallica"
-description = "Client SDK for the Gallica (BnF) APIs: SRU search, Document services and IIIF images"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+	description = "Client SDK for the Gallica (BnF) APIs: SRU search, Document services and IIIF images"
+	edition.workspace = true
+	license.workspace = true
+	name = "gallica"
+	version.workspace = true
 
 [dependencies]
-bytes.workspace = true
-futures.workspace = true
-quick-xml.workspace = true
-regex.workspace = true
-reqwest.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-url.workspace = true
+	bytes.workspace = true
+	futures.workspace = true
+	quick-xml.workspace = true
+	regex.workspace = true
+	reqwest.workspace = true
+	serde.workspace = true
+	serde_json.workspace = true
+	thiserror.workspace = true
+	tokio.workspace = true
+	tracing.workspace = true
+	url.workspace = true
 
 [dev-dependencies]
-wiremock = "0.6"
-tempfile = "3"
-tokio = { version = "1", features = ["full", "test-util"] }
+	tempfile = "3"
+	tokio = { version = "1", features = ["full", "test-util"] }
+	wiremock = "0.6"

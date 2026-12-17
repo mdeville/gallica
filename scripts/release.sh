@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the release binaries with nix and publishes them as a GitHub release.
+# Builds the release binaries and publishes them as a GitHub release.
 #
 #   scripts/release.sh [options] [TAG]
 #
@@ -16,9 +16,10 @@
 # from Linux only, and the native ones are for the system the script runs on.
 # Run it once per system to complete a release.
 #
-# The native Linux binaries are linked against libraries in /nix/store: they
-# run where nix is installed, not on an ordinary distribution. Their file
-# names say so (-nix).
+# The tools come from the dev shell of the flake, which the script enters by
+# itself. The Windows and macOS binaries are nix packages. The Linux ones are
+# built with cargo-zigbuild against an old glibc (2.28), so that they run on
+# ordinary distributions: those of nix only run where /nix/store exists.
 set -euo pipefail
 
 usage() { sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; }
@@ -45,10 +46,11 @@ for arg in "$@"; do
   esac
 done
 
-cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-for tool in nix gh git; do
-  command -v "$tool" >/dev/null || die "$tool is not installed"
-done
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+command -v nix >/dev/null || die "nix is not installed"
+if [ -z "${GALLICA_RELEASE_SHELL:-}" ]; then
+  GALLICA_RELEASE_SHELL=1 exec nix develop --command bash scripts/release.sh "$@"
+fi
 
 version=$(nix eval --raw --impure --expr \
   '(builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version')
@@ -71,38 +73,57 @@ if ! $dry_run; then
     die "HEAD (${commit:0:9}) is not on the remote; push it first"
 fi
 
-# Flake package, binary inside it, name of the release file.
-builds=()
-case "$system" in
-  *-linux)
-    builds+=(
-      "gallica-tui-windows gallica.exe gallica-$version-windows-x86_64.exe"
-      "gallica-gui-windows gallica-gui.exe gallica-gui-$version-windows-x86_64.exe"
-    )
-    suffix=$system-nix
-    ;;
-  *)
-    $windows_only && die "the Windows binaries are built from Linux only"
-    suffix=$system
-    ;;
-esac
-if ! $windows_only; then
-  builds+=(
-    "gallica-tui gallica gallica-$version-$suffix"
-    "gallica-gui gallica-gui gallica-gui-$version-$suffix"
-  )
-fi
-
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
-for build in "${builds[@]}"; do
-  read -r package binary asset <<<"$build"
-  echo "building $package" >&2
-  out=$(nix build ".#$package" --no-link --print-out-paths)
-  [ -f "$out/bin/$binary" ] || die "$package has no bin/$binary"
-  install -m 755 "$out/bin/$binary" "$stage/$asset"
-done
+# nix_build PACKAGE BINARY ASSET: stages a binary of a flake package.
+nix_build() {
+  echo "building $1 with nix" >&2
+  local out
+  out=$(nix build ".#$1" --no-link --print-out-paths)
+  [ -f "$out/bin/$2" ] || die "$1 has no bin/$2"
+  install -m 755 "$out/bin/$2" "$stage/$3"
+}
+
+# Stages the Linux binaries, linked against the glibc of old distributions.
+glibc=2.28
+zig_build() {
+  echo "building the Linux binaries with cargo-zigbuild" >&2
+  local target=${system%-linux}-unknown-linux-gnu dir=target/portable
+  # Panic messages carry source paths: keep those of this machine out of them.
+  local flags=(
+    "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+    "--remap-path-prefix=$(rustc --print sysroot)=/rust"
+    "--remap-path-prefix=$PWD=/gallica"
+  )
+  # Without pkg-config, x11-dl does not record where nix keeps the X11
+  # libraries and loads those of the system by name.
+  PKG_CONFIG=false RUSTFLAGS="${flags[*]}" \
+    cargo zigbuild --release --locked --target "$target.$glibc" --target-dir "$dir" \
+    -p gallica-tui -p gallica-gui
+  local binary built
+  for binary in gallica gallica-gui; do
+    built=$dir/$target/release/$binary
+    [ -f "$built" ] || die "cargo did not build $binary"
+    if grep -q /nix/store "$built"; then
+      die "$binary refers to /nix/store"
+    fi
+    install -m 755 "$built" "$stage/$binary-$version-linux-${system%-linux}"
+  done
+}
+
+case "$system" in
+  *-linux)
+    nix_build gallica-tui-windows gallica.exe "gallica-$version-windows-x86_64.exe"
+    nix_build gallica-gui-windows gallica-gui.exe "gallica-gui-$version-windows-x86_64.exe"
+    $windows_only || zig_build
+    ;;
+  *)
+    $windows_only && die "the Windows binaries are built from Linux only"
+    nix_build gallica-tui gallica "gallica-$version-$system"
+    nix_build gallica-gui gallica-gui "gallica-gui-$version-$system"
+    ;;
+esac
 
 # One checksum file per system, so that a run on another one adds to the
 # release without replacing it.

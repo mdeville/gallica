@@ -73,6 +73,13 @@
               toolchain
               pkgs.cargo-watch
               pkgs.cargo-nextest
+              pkgs.just
+              pkgs.just-lsp
+              # scripts/release.sh
+              pkgs.cargo-zigbuild
+              pkgs.zig
+              pkgs.gh
+              pkgs.shellcheck
             ]
             ++ nativeBuildInputs
             ++ libs.gui
