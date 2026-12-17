@@ -51,7 +51,7 @@
           # Windows x86_64 (MinGW), cross compiled from Linux with a plain cargo
           # build.
           windows = import ./nix/rust-package.nix {
-            pkgs = pkgs.pkgsCross.mingwW64;
+            pkgs = pkgs.pkgsCross.mingw-msvcrt-x86_64;
             toolchain = toolchain.override { targets = [ "x86_64-pc-windows-gnu" ]; };
             src = ./.;
           };
