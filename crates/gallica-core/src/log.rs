@@ -49,7 +49,9 @@ impl Verbosity {
     /// The `tracing` filter directives for this verbosity.
     pub fn directives(self) -> String {
         match self {
-            Verbosity::Normal => format!("warn,{TARGET}=info"),
+            // arboard warns at startup on Wayland compositors without a data
+            // control protocol (GNOME), then falls back to X11: harmless.
+            Verbosity::Normal => format!("warn,arboard=error,{TARGET}=info"),
             Verbosity::Verbose => "info,gallica=debug,gallica_core=debug".into(),
             Verbosity::Debug => "debug".into(),
         }
