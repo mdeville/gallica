@@ -5,9 +5,10 @@ the Bibliothèque nationale de France, written in Rust.
 
 The project is built in layers:
 
-1. **`crates/gallica`** — a client SDK for the Gallica APIs (this is what exists today);
-2. a CLI on top of the SDK (next);
-3. a cross-platform GUI (later).
+1. **`crates/gallica`** — a client SDK for the Gallica APIs;
+2. **`crates/gallica-core`** — the application core shared by the front ends;
+3. **`crates/gallica-tui`** and **`crates/gallica-gui`** — the command line and
+   terminal UI, and the cross-platform desktop GUI.
 
 ## The applications
 

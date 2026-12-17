@@ -41,7 +41,7 @@ what a widget shows: the state, the actions, the engine, the formatting.
 
 ```
 crates/
-  gallica/        SDK (exists)
+  gallica/        SDK
   gallica-core/   application core, UI-agnostic, fully testable with a mock server
   gallica-tui/    binary `gallica`: clap subcommands + ratatui front end
   gallica-gui/    binary `gallica-gui`: eframe front end
