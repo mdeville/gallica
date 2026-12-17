@@ -5,10 +5,12 @@ use std::sync::mpsc;
 
 use egui::{Color32, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
-use gallica_core::{Action, ItemStatus, LogLevel, Phase, TargetStatus, VariantSpec, format};
+use gallica_core::{
+    Action, Confirm, ItemState, ItemStatus, LogLevel, Phase, TargetStatus, VariantSpec, format,
+};
 
 use crate::app::{GuiApp, warn};
-use crate::state::{Confirm, parse_years};
+use crate::thumbs::{self, Thumbnail};
 
 const GREEN: Color32 = Color32::from_rgb(0x3c, 0xb0, 0x43);
 const YELLOW: Color32 = Color32::from_rgb(0xd9, 0xa4, 0x00);
@@ -92,13 +94,13 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
                 }
                 TargetStatus::Resolved => {
                     if let Some(r) = &state.target.resolved {
-                        ui.colored_label(GREEN, "✓");
+                        ui.colored_label(GREEN, "✔");
                         ui.label(RichText::new(r.title().unwrap_or("(no title)")).strong());
                         ui.label(RichText::new(r.summary()).weak());
                     }
                 }
                 TargetStatus::Failed(e) => {
-                    ui.colored_label(RED, format!("✗ {e}"));
+                    ui.colored_label(RED, format!("✖ {e}"));
                 }
             }
         });
@@ -195,7 +197,7 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
                         .desired_width(160.0),
                 );
                 if r.lost_focus() {
-                    match parse_years(&app.gui.buffers.years) {
+                    match format::parse_years(&app.gui.buffers.years) {
                         Ok(years) => {
                             if years != app.core.state.settings.years {
                                 app.dispatch(Action::SetYears(years));
@@ -236,43 +238,33 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
                 // Variant
                 ui.label("Images");
                 ui.vertical(|ui| {
-                    let mut chosen = app.gui.buffers.variant;
+                    let current = app.core.state.settings.variant;
+                    let mut chosen = Ok(current);
                     for choice in VariantSpec::CHOICES {
-                        let label = match choice {
-                            VariantSpec::Width(_) => "width (px)".to_string(),
-                            other => other.to_string(),
-                        };
-                        let selected = matches!(
-                            (chosen, choice),
-                            (VariantSpec::Width(_), VariantSpec::Width(_))
-                        ) || chosen == choice;
                         ui.horizontal(|ui| {
-                            if ui.radio(selected, label).clicked() {
-                                chosen = choice;
-                            }
-                            if let VariantSpec::Width(_) = choice {
-                                let r = ui.add(
-                                    egui::TextEdit::singleline(&mut app.gui.buffers.width)
-                                        .desired_width(60.0),
-                                );
-                                if r.lost_focus() && matches!(chosen, VariantSpec::Width(_)) {
-                                    chosen = VariantSpec::Width(0); // re-read below
+                            if !matches!(choice, VariantSpec::Width(_)) {
+                                if ui.radio(current == choice, choice.to_string()).clicked() {
+                                    chosen = Ok(choice);
                                 }
+                                return;
+                            }
+                            let selected = matches!(current, VariantSpec::Width(_));
+                            let clicked = ui.radio(selected, "width (px)").clicked();
+                            let field = ui.add(
+                                egui::TextEdit::singleline(&mut app.gui.buffers.width)
+                                    .desired_width(60.0),
+                            );
+                            if clicked || (selected && field.lost_focus()) {
+                                chosen = app.gui.buffers.take_width(current);
                             }
                         });
                     }
-                    if let VariantSpec::Width(_) = chosen {
-                        match app.gui.buffers.width.trim().parse::<u32>() {
-                            Ok(w) if w > 0 => chosen = VariantSpec::Width(w),
-                            _ => {
-                                chosen = VariantSpec::Width(1000);
-                                app.gui.buffers.width = "1000".into();
-                            }
+                    match chosen {
+                        Ok(variant) if variant != current => {
+                            app.dispatch(Action::SetVariant(variant));
                         }
-                    }
-                    if chosen != app.core.state.settings.variant {
-                        app.gui.buffers.variant = chosen;
-                        app.dispatch(Action::SetVariant(chosen));
+                        Ok(_) => {}
+                        Err(e) => warn(app, e),
                     }
                     ui.label(
                         RichText::new(app.core.state.settings.variant.description())
@@ -360,12 +352,16 @@ pub fn queue_panel(app: &mut GuiApp, ui: &mut Ui) {
         let table_height = ui.available_height() * 0.7;
         let row_height = 20.0;
         let mut clicked = None;
+        let default = ItemState::default();
         egui::ScrollArea::horizontal()
             .id_salt("queue")
             .max_height(table_height)
             .show(ui, |ui| {
+                // Otherwise clicks on the text select it and not the row.
+                ui.style_mut().interaction.selectable_labels = false;
                 TableBuilder::new(ui)
                     .striped(true)
+                    .sense(egui::Sense::click())
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                     .column(Column::exact(90.0))
                     .column(Column::exact(120.0))
@@ -383,7 +379,7 @@ pub fn queue_panel(app: &mut GuiApp, ui: &mut Ui) {
                         body.rows(row_height, plan.items.len(), |mut row| {
                             let i = row.index();
                             let item = &plan.items[i];
-                            let st = app.core.state.run.items.get(i).cloned().unwrap_or_default();
+                            let st = app.core.state.run.items.get(i).unwrap_or(&default);
                             row.set_selected(app.gui.selected == Some(i));
                             let total = st.total_views.or(item.views);
                             row.col(|ui| {
@@ -448,7 +444,7 @@ pub fn queue_panel(app: &mut GuiApp, ui: &mut Ui) {
     });
 }
 
-fn thumbnails(app: &GuiApp, ui: &mut Ui, plan: &gallica_core::Plan, index: usize) {
+fn thumbnails(app: &mut GuiApp, ui: &mut Ui, plan: &gallica_core::Plan, index: usize) {
     let Some(resolved) = &app.core.state.target.resolved else {
         return;
     };
@@ -462,16 +458,23 @@ fn thumbnails(app: &GuiApp, ui: &mut Ui, plan: &gallica_core::Plan, index: usize
         .or(item.views)
         .unwrap_or(0)
         .min(40);
+    let ctx = ui.ctx().clone();
+    app.gui.thumbnails.poll(&ctx);
     egui::ScrollArea::horizontal()
         .id_salt("thumbs")
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 for view in 1..=total {
                     let path = dir.join(gallica_core::layout::view_file_name(&variant, view));
-                    if path.is_file() {
-                        let uri = format!("file://{}", path.display());
-                        ui.add(egui::Image::new(uri).fit_to_exact_size(egui::vec2(90.0, 130.0)))
-                            .on_hover_text(format!("f{view}"));
+                    match app.gui.thumbnails.get(&ctx, &app.handle, &path) {
+                        Thumbnail::Ready(texture) => {
+                            ui.add(egui::Image::new(&texture).fit_to_exact_size(thumbs::SIZE))
+                                .on_hover_text(format!("f{view}"));
+                        }
+                        Thumbnail::Loading => {
+                            ui.add_sized(thumbs::SIZE, egui::Spinner::new());
+                        }
+                        Thumbnail::Missing => {}
                     }
                 }
             });
@@ -520,40 +523,10 @@ fn progress(app: &mut GuiApp, ui: &mut Ui) {
     let state = &app.core.state;
     let p = &state.run.progress;
     let phase = state.run.phase.clone();
-    let mut text = phase.label().to_string();
-    if p.items_total > 0 {
-        text.push_str(&format!(
-            "  ·  {}/{} items  ·  {}/{} views  ·  {}",
-            p.items_done,
-            p.items_total,
-            p.views_done,
-            p.views_total
-                .map(|v| v.to_string())
-                .unwrap_or_else(|| "?".into()),
-            format::bytes(p.bytes)
-        ));
-        if phase.is_active() {
-            text.push_str(&format!("  ·  {}", format::rate(p.rate())));
-            if let Some(eta) = p.eta() {
-                text.push_str(&format!("  ·  ETA {}", format::duration(eta)));
-            }
-            if let Some((class, left)) = p.current_quota_wait() {
-                text.push_str(&format!("  ·  quota {class:?} {}", format::duration(left)));
-            }
-        } else if p.finished_at.is_some() {
-            text.push_str(&format!("  ·  in {}", format::duration(p.elapsed())));
-        }
-        if p.failed_items > 0 {
-            text.push_str(&format!("  ·  {} failed", p.failed_items));
-        }
-    }
+    let text = state.run.status_line("  ·  ");
     let fraction = p.fraction() as f32;
     let can_start = state.plan.is_some() && !phase.is_active() && phase != Phase::Planning;
-    let has_failed = state
-        .run
-        .items
-        .iter()
-        .any(|i| i.status == ItemStatus::Failed);
+    let has_failed = p.failed_items > 0;
     let full_res = state.settings.variant.is_full_resolution();
     ui.horizontal(|ui| {
         if ui
@@ -631,11 +604,7 @@ pub fn dialogs(app: &mut GuiApp, ctx: &egui::Context) {
         if let Some(yes) = answer {
             app.gui.confirm = None;
             if yes {
-                match confirm {
-                    Confirm::StartFullRes => app.dispatch(Action::Start),
-                    Confirm::QuitRunning => app.dispatch(Action::Quit),
-                    Confirm::Cancel => app.dispatch(Action::Cancel),
-                }
+                app.dispatch(confirm.action());
             }
         }
     }

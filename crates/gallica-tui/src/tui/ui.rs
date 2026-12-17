@@ -1,11 +1,15 @@
 //! Drawing the six panels.
 
-use gallica_core::{AppState, ItemStatus, LogLevel, Phase, TargetStatus, format};
+use gallica_core::{
+    AppState, ItemState, ItemStatus, LogLevel, Phase, PlanItem, TargetStatus, format,
+};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Clear, Gauge, Paragraph, Row, Table, Wrap};
+use ratatui::widgets::{
+    Block, Borders, Cell, Clear, Gauge, Paragraph, Row, Table, TableState, Wrap,
+};
 
 use super::state::{Field, Focus, SettingsRow, UiState};
 
@@ -175,16 +179,7 @@ fn draw_settings(frame: &mut Frame, area: Rect, ui: &UiState, app: &AppState) {
             Some(e) if e.field == Field::Width => format!("width:{}_", e.text),
             Some(e) => format!("{}_", e.text),
             None => match row {
-                SettingsRow::Years => s
-                    .years
-                    .map(|(a, b)| {
-                        if a == b {
-                            a.to_string()
-                        } else {
-                            format!("{a}-{b}")
-                        }
-                    })
-                    .unwrap_or_else(|| "all".into()),
+                SettingsRow::Years => s.years.map(format::years).unwrap_or_else(|| "all".into()),
                 SettingsRow::MaxIssues => s
                     .max_issues
                     .map(|n| n.to_string())
@@ -228,60 +223,11 @@ fn draw_queue(frame: &mut Frame, area: Rect, ui: &mut UiState, app: &AppState) {
     if ui.table.selected().is_none() && !plan.items.is_empty() {
         ui.table.select(Some(0));
     }
-    let bar_width = 10usize;
-    let rows: Vec<Row> = plan
-        .items
-        .iter()
-        .enumerate()
-        .map(|(i, item)| {
-            let st = app.run.items.get(i).cloned().unwrap_or_default();
-            let date = item
-                .date
-                .map(|d| d.to_string())
-                .or_else(|| item.year.map(|y| y.to_string()))
-                .unwrap_or_default();
-            let views = match st.total_views.or(item.views) {
-                Some(t) => format!("{}/{}", st.done_views, t),
-                None => String::new(),
-            };
-            let bar = match st.total_views.or(item.views) {
-                Some(t) if t > 0 => {
-                    let filled = (st.done_views as usize * bar_width / t as usize).min(bar_width);
-                    format!("{}{}", "▇".repeat(filled), "░".repeat(bar_width - filled))
-                }
-                _ => String::new(),
-            };
-            let status_style = match st.status {
-                ItemStatus::Pending => Style::default().dim(),
-                ItemStatus::Fetching => Style::default().fg(Color::Yellow),
-                ItemStatus::Done => Style::default().fg(Color::Green),
-                ItemStatus::Skipped => Style::default().fg(Color::Blue),
-                ItemStatus::Failed => Style::default().fg(Color::Red),
-            };
-            Row::new(vec![
-                Cell::from(date),
-                Cell::from(item.ark.name().to_string()),
-                Cell::from(views),
-                Cell::from(Span::styled(st.status.label(), status_style)),
-                Cell::from(bar),
-            ])
-        })
-        .collect();
-    let header = Row::new(vec!["date", "ark", "views", "state", ""])
-        .style(Style::default().add_modifier(Modifier::BOLD));
-    let widths = [
-        Constraint::Length(10),
-        Constraint::Length(14),
-        Constraint::Length(9),
-        Constraint::Length(8),
-        Constraint::Length(bar_width as u16),
-    ];
-    let title = format!("Queue ({} items)", plan.items.len());
     let error = ui
         .table
         .selected()
         .and_then(|i| app.run.items.get(i))
-        .and_then(|it| it.error.clone());
+        .and_then(|it| it.error.as_deref());
     let (table_area, error_area) = match error {
         Some(_) => {
             let split = Layout::default()
@@ -292,47 +238,98 @@ fn draw_queue(frame: &mut Frame, area: Rect, ui: &mut UiState, app: &AppState) {
         }
         None => (area, None),
     };
+
+    // A plan can hold tens of thousands of items: only the rows in view are
+    // built. The borders and the header take three lines.
+    let height = usize::from(table_area.height.saturating_sub(3)).max(1);
+    let first = first_row(
+        ui.table.offset(),
+        ui.table.selected(),
+        height,
+        plan.items.len(),
+    );
+    *ui.table.offset_mut() = first;
+    let rows = plan
+        .items
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(height)
+        .map(|(i, item)| queue_row(item, app.run.items.get(i)));
+    let header = Row::new(vec!["date", "ark", "views", "state", ""])
+        .style(Style::default().add_modifier(Modifier::BOLD));
+    let widths = [
+        Constraint::Length(10),
+        Constraint::Length(14),
+        Constraint::Length(9),
+        Constraint::Length(8),
+        Constraint::Length(BAR_WIDTH as u16),
+    ];
+    let title = format!("Queue ({} items)", plan.items.len());
     let table = Table::new(rows, widths)
         .header(header)
         .block(block(&title, focused))
         .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
         .highlight_symbol("▶ ");
-    frame.render_stateful_widget(table, table_area, &mut ui.table);
+    let mut in_view =
+        TableState::default().with_selected(ui.table.selected().map(|i| i.saturating_sub(first)));
+    frame.render_stateful_widget(table, table_area, &mut in_view);
     if let (Some(area), Some(e)) = (error_area, error) {
         frame.render_widget(Paragraph::new(e).red().wrap(Wrap { trim: true }), area);
     }
 }
 
+/// Width of the progress bar of a queue row.
+const BAR_WIDTH: usize = 10;
+
+/// The first row to show so that the selected one is in view, moving as
+/// little as possible.
+fn first_row(current: usize, selected: Option<usize>, height: usize, len: usize) -> usize {
+    let first = match selected {
+        Some(i) if i < current => i,
+        Some(i) if i >= current + height => i + 1 - height,
+        _ => current,
+    };
+    first.min(len.saturating_sub(height))
+}
+
+fn queue_row<'a>(item: &'a PlanItem, state: Option<&ItemState>) -> Row<'a> {
+    let default = ItemState::default();
+    let st = state.unwrap_or(&default);
+    let date = item
+        .date
+        .map(|d| d.to_string())
+        .or_else(|| item.year.map(|y| y.to_string()))
+        .unwrap_or_default();
+    let total = st.total_views.or(item.views);
+    let views = total
+        .map(|t| format!("{}/{t}", st.done_views))
+        .unwrap_or_default();
+    let bar = match total {
+        Some(t) if t > 0 => {
+            let filled = (st.done_views as usize * BAR_WIDTH / t as usize).min(BAR_WIDTH);
+            format!("{}{}", "▇".repeat(filled), "░".repeat(BAR_WIDTH - filled))
+        }
+        _ => String::new(),
+    };
+    let status_style = match st.status {
+        ItemStatus::Pending => Style::default().dim(),
+        ItemStatus::Fetching => Style::default().fg(Color::Yellow),
+        ItemStatus::Done => Style::default().fg(Color::Green),
+        ItemStatus::Skipped => Style::default().fg(Color::Blue),
+        ItemStatus::Failed => Style::default().fg(Color::Red),
+    };
+    Row::new(vec![
+        Cell::from(date),
+        Cell::from(item.ark.name()),
+        Cell::from(views),
+        Cell::from(Span::styled(st.status.label(), status_style)),
+        Cell::from(bar),
+    ])
+}
+
 fn draw_progress(frame: &mut Frame, area: Rect, app: &AppState) {
-    let p = &app.run.progress;
     let phase = &app.run.phase;
-    let mut label = phase.label().to_string();
-    if p.items_total > 0 {
-        label.push_str(&format!(
-            "  {}/{} items  {}/{} views  {}",
-            p.items_done,
-            p.items_total,
-            p.views_done,
-            p.views_total
-                .map(|v| v.to_string())
-                .unwrap_or_else(|| "?".into()),
-            format::bytes(p.bytes),
-        ));
-        if phase.is_active() {
-            label.push_str(&format!("  {}", format::rate(p.rate())));
-            if let Some(eta) = p.eta() {
-                label.push_str(&format!("  ETA {}", format::duration(eta)));
-            }
-            if let Some((class, left)) = p.current_quota_wait() {
-                label.push_str(&format!("  quota {class:?} {}", format::duration(left)));
-            }
-        } else if p.finished_at.is_some() {
-            label.push_str(&format!("  in {}", format::duration(p.elapsed())));
-        }
-        if p.failed_items > 0 {
-            label.push_str(&format!("  {} failed", p.failed_items));
-        }
-    }
     let color = match phase {
         Phase::Running => Color::Green,
         Phase::Paused => Color::Yellow,
@@ -342,8 +339,8 @@ fn draw_progress(frame: &mut Frame, area: Rect, app: &AppState) {
     let gauge = Gauge::default()
         .block(block("Progress", false))
         .gauge_style(Style::default().fg(color).bg(Color::DarkGray))
-        .ratio(p.fraction().clamp(0.0, 1.0))
-        .label(label);
+        .ratio(app.run.progress.fraction().clamp(0.0, 1.0))
+        .label(app.run.status_line("  "));
     frame.render_widget(gauge, area);
 }
 
@@ -359,7 +356,7 @@ fn draw_log(frame: &mut Frame, area: Rect, ui: &UiState) {
         .skip(start)
         .take(end - start)
         .map(|entry| {
-            let time = clock(entry.at);
+            let time = format::clock(entry.at);
             // Same layout as the headless commands' lines: level, then text.
             let label = format!("{:<5}", entry.level.label());
             let level = match entry.level {
@@ -427,26 +424,12 @@ fn draw_dialog(frame: &mut Frame, area: Rect, title: &str, text: &str) {
     );
 }
 
-fn clock(at: std::time::SystemTime) -> String {
-    let secs = at
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    // Local time would need a time zone database; the log shows UTC.
-    format!(
-        "{:02}:{:02}:{:02}",
-        (secs / 3600) % 24,
-        (secs / 60) % 60,
-        secs % 60
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use gallica_core::gallica::document::Date;
     use gallica_core::gallica::{Ark, QuotaClass};
-    use gallica_core::{Estimate, ItemState, Plan, PlanItem, Resolved, Run, Settings, Target};
+    use gallica_core::{Confirm, Estimate, Plan, Resolved, Run, Settings, Target};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -502,7 +485,7 @@ mod tests {
                 years: Some((1921, 1921)),
                 ..Settings::default()
             },
-            plan: Some(Plan {
+            plan: Some(std::sync::Arc::new(Plan {
                 items,
                 estimate: Estimate {
                     items: 3,
@@ -515,7 +498,7 @@ mod tests {
                     minimum: None,
                     bytes_guess: 7_200_000,
                 },
-            }),
+            })),
             run,
             ..Default::default()
         }
@@ -588,7 +571,7 @@ mod tests {
         let text = render(80, 24, &mut ui, &app);
         assert!(text.contains("move between panels"), "{text}");
         ui.show_help = false;
-        ui.confirm = Some(super::super::state::Confirm::Cancel);
+        ui.confirm = Some(Confirm::Cancel);
         let text = render(80, 24, &mut ui, &app);
         assert!(text.contains("Cancel the run"), "{text}");
         // Does not panic on a tiny terminal.
@@ -606,5 +589,46 @@ mod tests {
         assert!(text.contains("> cb3"), "{text}");
         assert!(text.contains("No target resolved yet"), "{text}");
         assert!(text.contains("required"), "{text}");
+    }
+
+    /// Nothing that depends on the time: no log, and no run in progress.
+    #[test]
+    fn looks_the_same() {
+        let mut app = sample_state();
+        app.run.phase = Phase::Ready;
+        app.run.progress.started_at = None;
+        app.settings.output_dir = "/data/Gallica".into();
+        let mut ui = UiState {
+            focus: Focus::Queue,
+            ..Default::default()
+        };
+        ui.table.select(Some(1));
+        insta::assert_snapshot!(render(100, 30, &mut ui, &app));
+    }
+
+    #[test]
+    fn scrolls_to_the_selected_row() {
+        assert_eq!(first_row(0, Some(3), 10, 100), 0);
+        assert_eq!(first_row(0, Some(10), 10, 100), 1);
+        assert_eq!(first_row(50, Some(20), 10, 100), 20);
+        assert_eq!(first_row(50, Some(55), 10, 100), 50);
+        assert_eq!(first_row(95, None, 10, 100), 90);
+        assert_eq!(first_row(5, Some(2), 10, 3), 0);
+
+        let mut app = sample_state();
+        let mut plan = Plan::clone(app.plan.as_ref().unwrap());
+        plan.items = (0..1000)
+            .map(|i| PlanItem {
+                ark: Ark::new(format!("bpt6k{i:06}")).unwrap(),
+                ..plan.items[0].clone()
+            })
+            .collect();
+        app.plan = Some(std::sync::Arc::new(plan));
+        let mut ui = UiState::default();
+        ui.table.select(Some(999));
+        let text = render(100, 32, &mut ui, &app);
+        assert!(text.contains("▶ "), "{text}");
+        assert!(text.contains("bpt6k000999"), "{text}");
+        assert!(!text.contains("bpt6k000900"), "{text}");
     }
 }

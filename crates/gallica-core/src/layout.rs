@@ -11,11 +11,14 @@
 //!         f0001.jpg …
 //!         text.txt                           only with save_text
 //!         done.json
+//!         .replacing-full/                   images of another variant, until
+//!                                            they are all there
 //!   bpt6k961287k - Les Belles images/       single document: same inner layout
 //! ```
 
 use std::path::{Path, PathBuf};
 
+use crate::settings::VariantSpec;
 use crate::state::{PlanItem, Resolved};
 
 /// Per-item bibliographic record and page list.
@@ -28,6 +31,9 @@ pub const TEXT_FILE: &str = "text.txt";
 pub const JOB_FILE: &str = "job.json";
 /// Per-periodical description.
 pub const PERIODICAL_FILE: &str = "periodical.json";
+
+/// Start of the name of the folders [`staging_dir`] returns.
+pub const STAGING_PREFIX: &str = ".replacing-";
 
 /// Maximum length of a sanitised title in a folder name.
 pub const MAX_TITLE_LEN: usize = 80;
@@ -78,6 +84,25 @@ pub fn item_dir(target_dir: &Path, resolved: &Resolved, item: &PlanItem) -> Path
             .join(format!("{year} {ark}")),
         (None, None) => target_dir.join(ark),
     }
+}
+
+/// Where the images that replace those of another variant wait until they are
+/// all there, inside an item folder.
+pub fn staging_dir(item_dir: &Path, variant: VariantSpec) -> PathBuf {
+    let variant = variant.to_string().replace(':', "-");
+    item_dir.join(format!("{STAGING_PREFIX}{variant}"))
+}
+
+/// `true` for the file name of a view image, in any variant.
+pub fn is_view_file_name(name: &str) -> bool {
+    name.strip_prefix('f')
+        .and_then(|rest| rest.split_once('.'))
+        .is_some_and(|(view, extension)| {
+            !view.is_empty()
+                && view.bytes().all(|b| b.is_ascii_digit())
+                && extension != "part"
+                && !extension.ends_with(".part")
+        })
 }
 
 /// The file name of a view image inside an item folder.

@@ -1,0 +1,26 @@
+---
+source: crates/gallica/tests/snapshots.rs
+expression: "document::parse_issue_list(&fixture(\"issues_1921.xml\"), 1921).unwrap()"
+---
+IssueList {
+    parent_ark: "cb327110547/date",
+    year: 1921,
+    issues: [
+        Issue {
+            ark: Ark(ark:/12148/bpt6k961263c),
+            year: 1921,
+            day_of_year: Some(
+                307,
+            ),
+            label: "03 novembre 1921",
+        },
+        Issue {
+            ark: Ark(ark:/12148/bpt6k961264r),
+            year: 1921,
+            day_of_year: Some(
+                314,
+            ),
+            label: "10 novembre 1921",
+        },
+    ],
+}

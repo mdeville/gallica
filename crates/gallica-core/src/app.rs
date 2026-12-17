@@ -1,28 +1,53 @@
 //! The pure state machine: actions and events in, commands out.
 
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::log::{self, LogLevel};
-use crate::messages::{Action, Command, Event, ItemOutcome};
+use crate::messages::{Action, Command, Event, ItemOutcome, RequestId};
+use crate::plan;
 use crate::settings::Settings;
-use crate::state::{AppState, ItemId, ItemState, ItemStatus, Phase, Progress, Run, TargetStatus};
+use crate::state::{
+    AppState, ItemId, ItemState, ItemStatus, Phase, Plan, Progress, Run, TargetStatus,
+};
 
 /// The application.
 #[derive(Debug, Clone, Default)]
 pub struct App {
     /// The state front ends draw.
     pub state: AppState,
+    /// What gets saved: the settings file and the changes made since, without
+    /// the overrides of the command line and the environment.
+    saved: Settings,
+    /// The latest request to the engine.
+    request: RequestId,
 }
 
 impl App {
     /// Creates an application with the given settings.
     pub fn new(settings: Settings) -> App {
+        App::with_saved(settings.clone(), settings)
+    }
+
+    /// Creates an application with the given settings, of which only `saved`
+    /// and the changes the user makes are to be saved.
+    pub fn with_saved(settings: Settings, saved: Settings) -> App {
         App {
             state: AppState {
                 settings,
                 ..Default::default()
             },
+            saved,
+            request: 0,
         }
+    }
+
+    /// Numbers a new request, which makes the answers to the others out of
+    /// date.
+    fn next_request(&mut self) -> RequestId {
+        self.request += 1;
+        self.request
     }
 
     /// Applies a user action.
@@ -56,7 +81,8 @@ impl App {
                     phase: Phase::Resolving,
                     ..Default::default()
                 };
-                vec![Command::Resolve { input }]
+                let request = self.next_request();
+                vec![Command::Resolve { request, input }]
             }
             Action::SetYears(years) => {
                 let years = years.map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
@@ -66,12 +92,26 @@ impl App {
                 self.change_settings(|st| st.max_issues = n.filter(|n| *n > 0))
             }
             Action::SetVariant(v) => self.change_settings(|st| st.variant = v),
-            Action::SetOutputDir(dir) => self.change_settings(|st| st.output_dir = dir),
+            Action::SetOutputDir(dir) => self.change_settings(|st| st.output_dir = dir.clone()),
             Action::SetOverwrite(b) => self.change_settings(|st| st.overwrite = b),
             Action::SetSaveText(b) => self.change_settings(|st| st.save_text = b),
             Action::SetContact(c) => {
                 let c = c.trim().to_string();
-                self.change_settings(|st| st.contact = if c.is_empty() { None } else { Some(c) })
+                if !Settings::is_valid_contact(&c) {
+                    self.log(
+                        LogLevel::Error,
+                        "The contact address can only hold unaccented letters, digits and signs",
+                    );
+                    return vec![];
+                }
+                let before = s.settings.user_agent();
+                let contact = (!c.is_empty()).then_some(c);
+                let mut cmds = self.change_settings(|st| st.contact = contact.clone());
+                let user_agent = self.state.settings.user_agent();
+                if user_agent != before {
+                    cmds.push(Command::SetUserAgent(user_agent));
+                }
+                cmds
             }
             Action::BuildPlan => self.build_plan(),
             Action::Start => self.start(None),
@@ -111,17 +151,35 @@ impl App {
             Action::Cancel => {
                 if s.run.phase.is_active() {
                     s.run.cancel_requested = true;
-                    self.log(LogLevel::Warn, "Cancelling after the current views...");
+                    self.log(LogLevel::Warn, "Cancelling...");
                     vec![Command::Cancel]
                 } else {
                     vec![]
                 }
             }
-            Action::OpenJob(path) => vec![Command::OpenJob(path)],
+            Action::OpenJob(path) => {
+                if s.run.phase.is_active() {
+                    self.log(
+                        LogLevel::Warn,
+                        "A run is in progress; cancel it before opening a job",
+                    );
+                    return vec![];
+                }
+                // An answer still on its way would replace the job.
+                if matches!(s.run.phase, Phase::Resolving | Phase::Planning) {
+                    s.run.phase = Phase::Idle;
+                    if s.target.status == TargetStatus::Resolving {
+                        s.target.status = TargetStatus::Idle;
+                    }
+                }
+                let request = self.next_request();
+                vec![Command::OpenJob { request, path }]
+            }
             Action::Quit => {
                 s.quit = true;
-                let mut cmds = vec![Command::SaveSettings(s.settings.clone())];
-                if s.run.phase.is_active() {
+                let active = s.run.phase.is_active();
+                let mut cmds = vec![Command::SaveSettings(self.saved.clone())];
+                if active {
                     cmds.insert(0, Command::Cancel);
                 }
                 cmds.push(Command::Quit);
@@ -133,7 +191,17 @@ impl App {
     /// Applies an engine event.
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
         match event {
-            Event::Resolved(Ok(resolved)) => {
+            Event::Resolved { request, .. }
+            | Event::Planned { request, .. }
+            | Event::JobLoaded { request, .. }
+                if request != self.request =>
+            {
+                vec![]
+            }
+            Event::Resolved {
+                result: Ok(resolved),
+                ..
+            } => {
                 self.log(LogLevel::Info, format!("Resolved: {}", resolved.summary()));
                 let s = &mut self.state;
                 s.target.resolved = Some(resolved);
@@ -141,7 +209,8 @@ impl App {
                 s.run.phase = Phase::Idle;
                 self.build_plan()
             }
-            Event::Resolved(Err(e)) => {
+            Event::Resolved { result: Err(e), .. } => {
+                let e = e.message;
                 self.state.target.status = TargetStatus::Failed(e.clone());
                 self.state.run.phase = Phase::Idle;
                 self.log(
@@ -150,35 +219,23 @@ impl App {
                 );
                 vec![]
             }
-            Event::Planned(Ok(plan)) => {
-                let est = &plan.estimate;
-                let mut msg = format!(
-                    "Plan: {} items, {}{} views, {} requests",
-                    est.items,
-                    if est.views_known { "" } else { "about " },
-                    est.views,
-                    est.metadata_requests + est.image_requests + est.text_requests
-                );
-                if let Some(min) = est.minimum {
-                    msg.push_str(&format!(", at least {}", crate::format::duration(min)));
-                }
-                self.log(LogLevel::Info, msg);
-                let s = &mut self.state;
-                s.run = Run {
-                    phase: Phase::Ready,
-                    items: vec![ItemState::default(); plan.items.len()],
-                    ..Default::default()
-                };
-                s.plan = Some(plan);
+            Event::Planned {
+                result: Ok(plan), ..
+            } => {
+                self.set_plan(plan);
                 vec![]
             }
-            Event::Planned(Err(e)) => {
+            Event::Planned { result: Err(e), .. } => {
                 self.state.plan = None;
                 self.state.run.phase = Phase::Idle;
-                self.log(LogLevel::Error, format!("Could not build the plan: {e}"));
+                self.log(
+                    LogLevel::Error,
+                    format!("Could not build the plan: {}", e.message),
+                );
                 vec![]
             }
             Event::ItemStarted(id) => {
+                self.state.run.current = Some(id);
                 if let Some(it) = self.state.run.items.get_mut(id) {
                     it.status = ItemStatus::Fetching;
                     it.error = None;
@@ -186,20 +243,22 @@ impl App {
                 vec![]
             }
             Event::ItemViews { item, total } => {
-                let s = &mut self.state;
-                if let Some(it) = s.run.items.get_mut(item) {
-                    it.total_views = Some(total);
-                }
-                s.run.progress.views_total = Some(recount_views(s));
+                self.set_total_views(item, total);
                 vec![]
             }
-            Event::ViewDone { item, bytes, .. } => {
+            Event::ViewDone {
+                item,
+                bytes,
+                skipped,
+                ..
+            } => {
                 let s = &mut self.state;
                 if let Some(it) = s.run.items.get_mut(item) {
                     it.done_views += 1;
                     it.bytes += bytes;
                 }
                 s.run.progress.views_done += 1;
+                s.run.progress.views_fetched += u64::from(!skipped);
                 s.run.progress.bytes += bytes;
                 s.run.progress.quota_waiting = None;
                 vec![]
@@ -210,14 +269,17 @@ impl App {
                 vec![]
             }
             Event::ItemFinished { item, result } => {
+                if let Ok(ItemOutcome::Skipped { views }) = result {
+                    self.set_total_views(item, views);
+                }
                 let s = &mut self.state;
+                s.run.current = None;
                 let mut message = None;
                 if let Some(it) = s.run.items.get_mut(item) {
                     match result {
                         Ok(ItemOutcome::Done) => it.status = ItemStatus::Done,
                         Ok(ItemOutcome::Skipped { views }) => {
                             it.status = ItemStatus::Skipped;
-                            it.total_views = Some(views);
                             it.done_views = views;
                             s.run.progress.views_done += views as u64;
                         }
@@ -230,7 +292,6 @@ impl App {
                     }
                 }
                 s.run.progress.items_done += 1;
-                s.run.progress.views_total = Some(recount_views(s));
                 if let Some(e) = message {
                     let ark = self.item_ark(item);
                     self.log(LogLevel::Error, format!("{ark}: {e}"));
@@ -253,7 +314,7 @@ impl App {
                 self.log(level, message);
                 vec![]
             }
-            Event::Blocked(message) => {
+            Event::Blocked(message) | Event::RunFailed(message) => {
                 self.state.run.phase = Phase::Failed(message.clone());
                 self.log(LogLevel::Error, message);
                 vec![]
@@ -262,7 +323,9 @@ impl App {
                 let s = &mut self.state;
                 s.run.progress.finished_at = Some(Instant::now());
                 s.run.progress.quota_waiting = None;
-                if !matches!(s.run.phase, Phase::Failed(_)) {
+                s.run.current = None;
+                let aborted = matches!(s.run.phase, Phase::Failed(_));
+                if !aborted {
                     s.run.phase = if cancelled {
                         Phase::Ready
                     } else {
@@ -270,22 +333,14 @@ impl App {
                     };
                 }
                 s.run.cancel_requested = false;
-                let p = &s.run.progress;
-                let summary = format!(
-                    "{}: {} items, {} views, {} in {}{}",
-                    if cancelled { "Cancelled" } else { "Finished" },
-                    p.items_done,
-                    p.views_done,
-                    crate::format::bytes(p.bytes),
-                    crate::format::duration(p.elapsed()),
-                    if failed > 0 {
-                        format!(", {failed} failed")
-                    } else {
-                        String::new()
-                    }
-                );
+                let outcome = match (aborted, cancelled) {
+                    (true, _) => "Stopped",
+                    (false, true) => "Cancelled",
+                    (false, false) => "Finished",
+                };
+                let summary = format!("{outcome}: {}", s.run.progress.summary());
                 self.log(
-                    if failed > 0 {
+                    if failed > 0 || aborted {
                         LogLevel::Warn
                     } else {
                         LogLevel::Info
@@ -294,12 +349,14 @@ impl App {
                 );
                 vec![]
             }
-            Event::JobLoaded(Ok(job)) => {
+            Event::JobLoaded {
+                result: Ok(job), ..
+            } => {
                 let s = &mut self.state;
                 s.target.input = job.input;
                 s.target.resolved = Some(job.resolved);
                 s.target.status = TargetStatus::Resolved;
-                s.settings = job.settings;
+                s.settings.apply_job(job.settings);
                 s.run = Run {
                     phase: Phase::Ready,
                     items: vec![ItemState::default(); job.plan.items.len()],
@@ -309,32 +366,80 @@ impl App {
                 self.log(LogLevel::Info, "Job loaded; Start resumes it");
                 vec![]
             }
-            Event::JobLoaded(Err(e)) => {
+            Event::JobLoaded { result: Err(e), .. } => {
                 self.log(LogLevel::Error, format!("Could not open the job: {e}"));
                 vec![]
             }
         }
     }
 
-    fn change_settings(&mut self, f: impl FnOnce(&mut Settings)) -> Vec<Command> {
+    /// Changes the settings in force and the ones to save alike.
+    fn change_settings(&mut self, f: impl Fn(&mut Settings)) -> Vec<Command> {
         if self.state.run.phase.is_active() {
             self.log(LogLevel::Warn, "Settings cannot change during a run");
             return vec![];
         }
         let before = self.state.settings.clone();
         f(&mut self.state.settings);
-        if self.state.settings == before {
+        f(&mut self.saved);
+        let s = &self.state;
+        let after = &s.settings;
+        let items_changed = before.years != after.years || before.max_issues != after.max_issues;
+        let cost_changed = before.variant != after.variant || before.save_text != after.save_text;
+        let Some(resolved) = &s.target.resolved else {
             return vec![];
+        };
+        match &s.plan {
+            // The same items at another cost: nothing to ask.
+            Some(plan) if cost_changed && !items_changed && s.run.phase != Phase::Planning => {
+                let items = plan.items.clone();
+                let estimate = plan::estimate(resolved, &items, after);
+                self.set_plan(Plan { items, estimate });
+                vec![]
+            }
+            _ if cost_changed || items_changed => self.build_plan(),
+            _ => vec![],
         }
-        // The plan depends on years, max issues, variant and save_text.
-        let plan_inputs_changed = before.years != self.state.settings.years
-            || before.max_issues != self.state.settings.max_issues
-            || before.variant != self.state.settings.variant
-            || before.save_text != self.state.settings.save_text;
-        if plan_inputs_changed && self.state.target.resolved.is_some() {
-            return self.build_plan();
+    }
+
+    /// Takes a new plan, ready to start.
+    fn set_plan(&mut self, plan: Plan) {
+        let est = &plan.estimate;
+        let mut msg = format!(
+            "Plan: {} items, {}{} views, {} requests",
+            est.items,
+            if est.views_known { "" } else { "about " },
+            est.views,
+            est.metadata_requests + est.image_requests + est.text_requests
+        );
+        if let Some(min) = est.minimum {
+            msg.push_str(&format!(", at least {}", crate::format::duration(min)));
         }
-        vec![]
+        self.log(LogLevel::Info, msg);
+        self.state.run = Run {
+            phase: Phase::Ready,
+            items: vec![ItemState::default(); plan.items.len()],
+            ..Default::default()
+        };
+        self.state.plan = Some(Arc::new(plan));
+    }
+
+    /// Records the number of views of an item and adjusts the total.
+    fn set_total_views(&mut self, id: ItemId, total: u32) {
+        let s = &mut self.state;
+        let planned = s
+            .plan
+            .as_ref()
+            .and_then(|p| p.items.get(id))
+            .and_then(|i| i.views);
+        let Some(item) = s.run.items.get_mut(id) else {
+            return;
+        };
+        let before = expected_views(item, planned);
+        item.total_views = Some(total);
+        if let Some(sum) = &mut s.run.progress.views_total {
+            *sum = (*sum + u64::from(total)).saturating_sub(before);
+        }
     }
 
     fn build_plan(&mut self) -> Vec<Command> {
@@ -346,9 +451,11 @@ impl App {
             return vec![];
         }
         s.run.phase = Phase::Planning;
+        let settings = s.settings.clone();
         vec![Command::BuildPlan {
+            request: self.next_request(),
             resolved,
-            settings: s.settings.clone(),
+            settings,
         }]
     }
 
@@ -368,18 +475,23 @@ impl App {
             );
             return vec![];
         }
-        let selected = only
-            .clone()
-            .unwrap_or_else(|| (0..plan.items.len()).collect());
-        let mut items = vec![ItemState::default(); plan.items.len()];
-        if only.is_some() {
-            // Keep the state of the items that are not retried.
-            for (i, it) in s.run.items.iter().enumerate() {
-                if !selected.contains(&i) {
-                    items[i] = it.clone();
+        // Keep the state of the items that are not retried.
+        let retried: Option<HashSet<ItemId>> =
+            only.as_ref().map(|only| only.iter().copied().collect());
+        let items: Vec<ItemState> = (0..plan.items.len())
+            .map(|i| match &retried {
+                Some(retried) if !retried.contains(&i) => {
+                    s.run.items.get(i).cloned().unwrap_or_default()
                 }
-            }
-        }
+                _ => ItemState::default(),
+            })
+            .collect();
+        let views_total = items
+            .iter()
+            .zip(&plan.items)
+            .map(|(it, pi)| expected_views(it, pi.views))
+            .sum();
+        let selected = only.as_ref().map_or(plan.items.len(), Vec::len);
         let kept_done = items
             .iter()
             .filter(|it| it.status != ItemStatus::Pending)
@@ -392,21 +504,21 @@ impl App {
                 items_total: plan.items.len(),
                 items_done: kept_done,
                 views_done: kept_views,
-                views_total: Some(plan.estimate.views),
+                views_total: Some(views_total),
                 started_at: Some(Instant::now()),
                 ..Default::default()
             },
-            cancel_requested: false,
+            ..Default::default()
         };
         let message = format!(
             "Starting: {} items as {} into {}",
-            selected.len(),
+            selected,
             s.settings.variant,
             s.settings.output_dir.display()
         );
         self.log(LogLevel::Info, message);
         vec![
-            Command::SaveSettings(self.state.settings.clone()),
+            Command::SaveSettings(self.saved.clone()),
             Command::StartRun {
                 resolved,
                 plan,
@@ -431,19 +543,12 @@ impl App {
     }
 }
 
-/// Total views: known per-item totals, the plan's guess for the rest.
-fn recount_views(s: &AppState) -> u64 {
-    let Some(plan) = &s.plan else { return 0 };
-    s.run
-        .items
-        .iter()
-        .zip(&plan.items)
-        .map(|(it, pi)| {
-            it.total_views
-                .or(pi.views)
-                .unwrap_or(crate::plan::DEFAULT_VIEWS_PER_ISSUE) as u64
-        })
-        .sum()
+/// Views of an item: known from its page list or the plan, else a guess.
+fn expected_views(item: &ItemState, planned: Option<u32>) -> u64 {
+    item.total_views
+        .or(planned)
+        .unwrap_or(plan::DEFAULT_VIEWS_PER_ISSUE)
+        .into()
 }
 
 #[cfg(test)]
@@ -489,6 +594,13 @@ mod tests {
         }
     }
 
+    fn planned(app: &mut App) {
+        app.apply(Event::Planned {
+            request: app.request,
+            result: Ok(plan()),
+        });
+    }
+
     fn ready_app() -> App {
         let mut app = App::new(Settings {
             contact: Some("me@example.org".into()),
@@ -497,13 +609,16 @@ mod tests {
         app.update(Action::SetInput("cb327110547".into()));
         let cmds = app.update(Action::Resolve);
         assert!(matches!(cmds[0], Command::Resolve { .. }));
-        let cmds = app.apply(Event::Resolved(Ok(resolved())));
+        let cmds = app.apply(Event::Resolved {
+            request: app.request,
+            result: Ok(resolved()),
+        });
         assert!(
             matches!(cmds[0], Command::BuildPlan { .. }),
             "auto-plans after resolve"
         );
         assert_eq!(app.state.run.phase, Phase::Planning);
-        app.apply(Event::Planned(Ok(plan())));
+        planned(&mut app);
         assert_eq!(app.state.run.phase, Phase::Ready);
         app
     }
@@ -597,16 +712,18 @@ mod tests {
     #[test]
     fn settings_changes_replan_and_are_blocked_while_running() {
         let mut app = ready_app();
-        let cmds = app.update(Action::SetVariant(VariantSpec::Full));
-        assert!(matches!(cmds[0], Command::BuildPlan { .. }));
-        app.apply(Event::Planned(Ok(plan())));
+        // Another variant only changes the cost: no request is needed.
+        assert!(app.update(Action::SetVariant(VariantSpec::Full)).is_empty());
+        assert_eq!(app.state.run.phase, Phase::Ready);
+        let estimate = &app.state.plan.as_ref().unwrap().estimate;
+        assert_eq!(estimate.image_class, QuotaClass::IiifImage);
         assert!(
             app.update(Action::SetOverwrite(true)).is_empty(),
             "does not change the plan"
         );
         assert!(app.update(Action::SetYears(Some((1930, 1920)))).len() == 1);
         assert_eq!(app.state.settings.years, Some((1920, 1930)));
-        app.apply(Event::Planned(Ok(plan())));
+        planned(&mut app);
 
         app.update(Action::Start);
         assert!(
@@ -635,5 +752,121 @@ mod tests {
         assert!(app.state.quit);
         assert!(matches!(cmds[0], Command::SaveSettings(_)));
         assert_eq!(cmds.last(), Some(&Command::Quit));
+    }
+
+    #[test]
+    fn answers_out_of_date_are_ignored() {
+        let mut app = ready_app();
+        app.update(Action::SetMaxIssues(Some(1)));
+        let first = app.request;
+        app.update(Action::SetMaxIssues(Some(2)));
+        app.apply(Event::Planned {
+            request: first,
+            result: Ok(plan()),
+        });
+        assert_eq!(app.state.run.phase, Phase::Planning);
+        planned(&mut app);
+        app.update(Action::Start);
+        app.apply(Event::Planned {
+            request: first,
+            result: Ok(plan()),
+        });
+        assert_eq!(app.state.run.phase, Phase::Running);
+        assert!(
+            app.update(Action::OpenJob("job.json".into())).is_empty(),
+            "not during a run"
+        );
+    }
+
+    #[test]
+    fn a_new_contact_changes_the_user_agent() {
+        let mut app = ready_app();
+        let cmds = app.update(Action::SetContact("other@example.org".into()));
+        match &cmds[..] {
+            [Command::SetUserAgent(ua)] => assert!(ua.ends_with("contact:other@example.org")),
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            app.update(Action::SetContact("é@example.org".into()))
+                .is_empty()
+        );
+        assert_eq!(
+            app.state.settings.contact.as_deref(),
+            Some("other@example.org")
+        );
+    }
+
+    #[test]
+    fn overrides_are_not_saved() {
+        let saved = Settings::default();
+        let overridden = Settings {
+            variant: VariantSpec::Full,
+            contact: Some("me@example.org".into()),
+            ..saved.clone()
+        };
+        let mut app = App::with_saved(overridden, saved.clone());
+        app.update(Action::SetSaveText(true));
+        assert_eq!(
+            app.update(Action::Quit)[0],
+            Command::SaveSettings(Settings {
+                save_text: true,
+                ..saved
+            })
+        );
+    }
+
+    #[test]
+    fn a_job_keeps_the_personal_settings() {
+        let mut app = ready_app();
+        let job = crate::job::JobFile {
+            version: crate::job::JOB_VERSION,
+            input: "cb327110547".into(),
+            resolved: resolved(),
+            settings: Settings {
+                variant: VariantSpec::LowRes,
+                contact: Some("someone@else.org".into()),
+                quotas: Some(gallica::Quotas::unlimited()),
+                ..Settings::default()
+            },
+            plan: Arc::new(plan()),
+            saved_at: 0,
+        };
+        assert_eq!(job.settings.for_job().contact, None);
+        app.update(Action::OpenJob("job.json".into()));
+        app.apply(Event::JobLoaded {
+            request: app.request,
+            result: Ok(Box::new(job)),
+        });
+        let s = &app.state.settings;
+        assert_eq!(s.variant, VariantSpec::LowRes);
+        assert_eq!(s.contact.as_deref(), Some("me@example.org"));
+        assert_eq!(s.quotas, None);
+        assert_eq!(app.saved.variant, VariantSpec::HighRes);
+    }
+
+    #[test]
+    fn skipped_views_do_not_speed_up_the_eta() {
+        let mut app = ready_app();
+        app.update(Action::Start);
+        app.apply(Event::ItemStarted(0));
+        app.apply(Event::ItemFinished {
+            item: 0,
+            result: Ok(ItemOutcome::Skipped { views: 100 }),
+        });
+        let p = &app.state.run.progress;
+        assert_eq!((p.views_done, p.views_total), (100, Some(108)));
+        assert_eq!(p.eta(), None);
+    }
+
+    #[test]
+    fn a_local_failure_fails_the_run() {
+        let mut app = ready_app();
+        app.update(Action::Start);
+        app.apply(Event::RunFailed("disk full".into()));
+        app.apply(Event::RunFinished {
+            failed: 0,
+            cancelled: false,
+        });
+        assert_eq!(app.state.run.phase, Phase::Failed("disk full".into()));
     }
 }

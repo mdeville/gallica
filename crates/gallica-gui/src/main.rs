@@ -5,6 +5,7 @@
 mod app;
 mod panels;
 mod state;
+mod thumbs;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -56,12 +57,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let log = init_log(&cli);
 
-    let settings = match &cli.config {
-        Some(p) => Settings::load_from(p),
-        None => Settings::load(),
-    };
-    let settings = match settings {
-        Ok(s) => s,
+    let (settings, saved) = match Settings::load_both(cli.config.as_deref()) {
+        Ok(both) => both,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::from(2);
@@ -85,7 +82,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let core = App::new(settings);
+    let core = App::with_saved(settings, saved);
     let handle = runtime.handle().clone();
     let target = cli.target.clone();
 

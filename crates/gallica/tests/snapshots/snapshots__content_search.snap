@@ -1,0 +1,39 @@
+---
+source: crates/gallica/tests/snapshots.rs
+expression: "document::parse_content_search(&fixture(\"contentsearch.xml\")).unwrap()"
+---
+ContentSearchResults {
+    query: "paris",
+    count: 2,
+    items: [
+        ContentMatch {
+            page: Some(
+                1,
+            ),
+            page_id: "PAG_1",
+            excerpt: "18 «t 20, rue dn Saint-Gotbard PARIS (14’) Chèque Portai 388-84 PARIS 25 CENTIMES ABONNEMENTS : France: Un an(...)Chèque Postal 388-84 PARIS LE RÉVEIL DU PHARAON, par VALVÉRANE(...)Bien que Copte, il fréquentait à Paris ies autres étudiants égyptiens d’origine arabe",
+            highlights: [
+                "PARIS",
+                "PARIS",
+                "PARIS",
+                "Paris",
+            ],
+            page_width: None,
+            page_height: None,
+            words: [],
+        },
+        ContentMatch {
+            page: Some(
+                7,
+            ),
+            page_id: "PAG_7",
+            excerpt: "En France, il n’v a pas encore vingt ans, on voyait parfois circuler dans Paris quelques-unes de ces étranges voitures qui appartenaient à des élégants et à des élégantes",
+            highlights: [
+                "Paris",
+            ],
+            page_width: None,
+            page_height: None,
+            words: [],
+        },
+    ],
+}

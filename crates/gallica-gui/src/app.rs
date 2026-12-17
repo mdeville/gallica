@@ -3,10 +3,10 @@
 use std::sync::mpsc;
 
 use gallica_core::engine::EventReceiver;
-use gallica_core::{Action, App, Engine, Event, LogBuffer, LogLevel};
+use gallica_core::{Action, App, Confirm, Engine, Event, LogBuffer, LogLevel};
 
 use crate::panels;
-use crate::state::{Confirm, GuiState};
+use crate::state::GuiState;
 
 /// The application.
 pub struct GuiApp {
@@ -36,7 +36,6 @@ impl GuiApp {
         log: LogBuffer,
         target: Option<String>,
     ) -> GuiApp {
-        egui_extras::install_image_loaders(&cc.egui_ctx);
         let (tx, events) = mpsc::channel();
         let ctx = cc.egui_ctx.clone();
         handle.spawn(async move {
@@ -59,7 +58,6 @@ impl GuiApp {
             handle,
         };
         app.gui.buffers.sync_from(&app.core.state);
-        app.gui.synced = true;
         if let Some(t) = target {
             app.dispatch(Action::SetInput(t));
             app.dispatch(Action::Resolve);
@@ -70,6 +68,9 @@ impl GuiApp {
 
     /// Applies an action and executes the resulting commands.
     pub fn dispatch(&mut self, action: Action) {
+        if matches!(action, Action::Start | Action::RetryFailed) {
+            self.gui.thumbnails.clear();
+        }
         for cmd in self.core.update(action) {
             self.engine.execute(cmd);
         }
@@ -78,7 +79,7 @@ impl GuiApp {
     fn pump_events(&mut self) {
         let mut resync = false;
         while let Ok(event) = self.events.try_recv() {
-            if matches!(event, Event::JobLoaded(Ok(_))) {
+            if matches!(event, Event::JobLoaded { result: Ok(_), .. }) {
                 resync = true;
             }
             for cmd in self.core.apply(event) {
@@ -137,6 +138,12 @@ impl eframe::App for GuiApp {
                 self.dispatch(Action::Quit);
             }
         }
+    }
+
+    /// The runtime stops right after: the settings must be on disk by then.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let handle = self.handle.clone();
+        handle.block_on(self.engine.finish_saves());
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

@@ -16,6 +16,10 @@
 	egui_extras.workspace = true
 	gallica-core = { path = "../gallica-core" }
 	image.workspace = true
+	lru.workspace = true
 	rfd.workspace = true
 	tokio.workspace = true
 	tracing.workspace = true
+
+[dev-dependencies]
+	tempfile = "3"

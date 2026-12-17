@@ -1,0 +1,61 @@
+---
+source: crates/gallica/tests/snapshots.rs
+expression: "document::parse_content_search(&fixture(\"contentsearch_page.xml\")).unwrap()"
+---
+ContentSearchResults {
+    query: "paris",
+    count: 1,
+    items: [
+        ContentMatch {
+            page: Some(
+                1,
+            ),
+            page_id: "PAG_1",
+            excerpt: "",
+            highlights: [],
+            page_width: Some(
+                4318,
+            ),
+            page_height: Some(
+                6085,
+            ),
+            words: [
+                WordBox {
+                    id: "PAG_00000001_ST000077",
+                    x: 185,
+                    y: 594,
+                    width: 237,
+                    height: 36,
+                },
+                WordBox {
+                    id: "PAG_00000001_ST000082",
+                    x: 540,
+                    y: 665,
+                    width: 95,
+                    height: 30,
+                },
+                WordBox {
+                    id: "PAG_00000001_ST000105",
+                    x: 3588,
+                    y: 647,
+                    width: 93,
+                    height: 27,
+                },
+                WordBox {
+                    id: "PAG_00000001_ST000205",
+                    x: 1422,
+                    y: 1857,
+                    width: 118,
+                    height: 30,
+                },
+                WordBox {
+                    id: "PAG_00000001_ST000258",
+                    x: 3383,
+                    y: 1730,
+                    width: 108,
+                    height: 30,
+                },
+            ],
+        },
+    ],
+}

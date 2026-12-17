@@ -10,17 +10,17 @@
 //! has no counterpart there and is still asked from `https://gallica.bnf.fr/`.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
-use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
 use reqwest::{Response, StatusCode};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::ark::{GALLICA_API_BASE_URL, GALLICA_BASE_URL};
 use crate::error::{Error, Result};
-use crate::quota::{QuotaClass, QuotaSet, QuotaWaitHook, Quotas};
+use crate::quota::{Pacer, QuotaClass, QuotaWaitHook, Quotas};
 
 /// Default `User-Agent` sent to Gallica.
 pub const DEFAULT_USER_AGENT: &str = concat!(
@@ -66,10 +66,14 @@ pub mod endpoint {
 pub struct RetryPolicy {
     /// Maximum number of attempts (1 = no retry).
     pub max_attempts: u32,
-    /// Delay before the first retry; doubled after each failure.
+    /// Delay before the first retry; doubled after each failure. Up to a
+    /// quarter is added at random, so that clients do not retry in step.
     pub initial_backoff: Duration,
     /// Upper bound for the backoff delay.
     pub max_backoff: Duration,
+    /// The longest `Retry-After` waited out. Beyond it the request fails with
+    /// [`Error::RetryLater`]: it is never retried sooner than asked.
+    pub max_retry_after: Duration,
 }
 
 impl Default for RetryPolicy {
@@ -78,6 +82,7 @@ impl Default for RetryPolicy {
             max_attempts: 5,
             initial_backoff: Duration::from_secs(1),
             max_backoff: Duration::from_secs(60),
+            max_retry_after: Duration::from_secs(15 * 60),
         }
     }
 }
@@ -93,9 +98,11 @@ impl RetryPolicy {
 
     fn backoff_for(&self, attempt: u32) -> Duration {
         let factor = 2u32.saturating_pow(attempt.saturating_sub(1));
-        self.initial_backoff
+        let delay = self
+            .initial_backoff
             .saturating_mul(factor)
-            .min(self.max_backoff)
+            .min(self.max_backoff);
+        delay.mul_f64(1.0 + fastrand::f64() / 4.0)
     }
 }
 
@@ -216,47 +223,57 @@ impl ClientBuilder {
 
     /// Builds the client.
     pub fn build(self) -> Result<Client> {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            USER_AGENT,
-            HeaderValue::from_str(&self.user_agent)
-                .map_err(|e| Error::InvalidArgument(format!("user agent: {e}")))?,
-        );
-        let http = reqwest::Client::builder()
-            .default_headers(headers)
-            .timeout(self.timeout)
-            .connect_timeout(self.connect_timeout)
-            .gzip(true)
-            .build()?;
+        let pacer = Pacer::new(&self.quotas, self.min_request_interval, self.on_quota_wait);
         Ok(Client {
+            http: http_client(&self.user_agent, self.timeout, self.connect_timeout)?,
             inner: Arc::new(Inner {
-                http,
+                timeout: self.timeout,
+                connect_timeout: self.connect_timeout,
                 base_url: self.base_url,
                 legacy_base_url: self.legacy_base_url,
                 retry: self.retry,
-                throttle: Throttle::new(self.min_request_interval),
                 download_permits: Semaphore::new(self.max_concurrent_downloads),
-                quotas: QuotaSet::new(&self.quotas, self.on_quota_wait),
+                pacer,
             }),
         })
     }
+}
+
+fn http_client(
+    user_agent: &str,
+    timeout: Duration,
+    connect_timeout: Duration,
+) -> Result<reqwest::Client> {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        USER_AGENT,
+        HeaderValue::from_str(user_agent)
+            .map_err(|e| Error::InvalidArgument(format!("user agent: {e}")))?,
+    );
+    Ok(reqwest::Client::builder()
+        .default_headers(headers)
+        .timeout(timeout)
+        .connect_timeout(connect_timeout)
+        .gzip(true)
+        .build()?)
 }
 
 /// A Gallica API client. Cheap to clone; clones share connections, the
 /// request throttle and the download concurrency limit.
 #[derive(Clone)]
 pub struct Client {
+    http: reqwest::Client,
     inner: Arc<Inner>,
 }
 
 struct Inner {
-    http: reqwest::Client,
+    timeout: Duration,
+    connect_timeout: Duration,
     base_url: Url,
     legacy_base_url: Url,
     retry: RetryPolicy,
-    throttle: Throttle,
     download_permits: Semaphore,
-    quotas: QuotaSet,
+    pacer: Pacer,
 }
 
 impl std::fmt::Debug for Client {
@@ -284,6 +301,15 @@ impl Client {
     /// Returns a builder to customise the client.
     pub fn builder() -> ClientBuilder {
         ClientBuilder::default()
+    }
+
+    /// This client with another `User-Agent`. The two share the request
+    /// throttle, the download limit and the quotas already used.
+    pub fn with_user_agent(&self, user_agent: &str) -> Result<Client> {
+        Ok(Client {
+            http: http_client(user_agent, self.inner.timeout, self.inner.connect_timeout)?,
+            inner: self.inner.clone(),
+        })
     }
 
     /// The base URL requests are made against.
@@ -334,38 +360,82 @@ impl Client {
         class: QuotaClass,
         accept: Option<&str>,
     ) -> Result<Response> {
-        let policy = &self.inner.retry;
-        let mut attempt = 0u32;
+        let mut retry = self.retries(&url, class);
         loop {
-            attempt += 1;
-            self.inner.quotas.acquire(class).await;
-            self.inner.throttle.wait().await;
-            tracing::debug!(%url, attempt, "GET");
-            let mut req = self.inner.http.get(url.clone());
-            if let Some(a) = accept {
-                req = req.header(ACCEPT, a);
-            }
-            let outcome = match req.send().await {
-                Ok(resp) => check_status(resp).await,
-                Err(e) => Err((Error::Transport(e), None)),
-            };
-            match outcome {
+            match self.send(&url, class, accept).await {
                 Ok(resp) => return Ok(resp),
-                Err((err, retry_after)) => {
-                    if !err.is_retryable() || attempt >= policy.max_attempts {
-                        if attempt > 1 {
-                            return Err(Error::RetriesExhausted {
-                                url: url.to_string(),
-                                attempts: attempt,
-                                last: Box::new(err),
-                            });
-                        }
-                        return Err(err);
-                    }
-                    let delay = retry_after.unwrap_or_else(|| policy.backoff_for(attempt));
-                    tracing::warn!(%url, attempt, ?delay, error = %err, "retrying");
-                    tokio::time::sleep(delay).await;
+                Err(e) => retry.after(e).await?,
+            }
+        }
+    }
+
+    /// Sends one request, without retrying.
+    pub(crate) async fn send(
+        &self,
+        url: &Url,
+        class: QuotaClass,
+        accept: Option<&str>,
+    ) -> std::result::Result<Response, Failure> {
+        self.inner.pacer.acquire(class).await;
+        tracing::debug!(%url, "GET");
+        let mut req = self.http.get(url.clone());
+        if let Some(a) = accept {
+            req = req.header(ACCEPT, a);
+        }
+        check_status(req.send().await.map_err(Error::from)?).await
+    }
+
+    /// Follows the attempts at one request. The body is part of the attempt:
+    /// a connection that drops while it is read deserves another try too.
+    pub(crate) fn retries<'a>(&'a self, url: &'a Url, class: QuotaClass) -> Retries<'a> {
+        Retries {
+            client: self,
+            url,
+            class,
+            attempt: 1,
+        }
+    }
+
+    async fn fetch_text(
+        &self,
+        url: Url,
+        class: QuotaClass,
+        accept: Option<&str>,
+    ) -> Result<String> {
+        let mut retry = self.retries(&url, class);
+        loop {
+            let attempt = async {
+                let resp = self.send(&url, class, accept).await?;
+                Ok::<_, Failure>(resp.text().await.map_err(Error::from)?)
+            };
+            match attempt.await {
+                Ok(body) => return Ok(body),
+                Err(e) => retry.after(e).await?,
+            }
+        }
+    }
+
+    /// GET and return the body as bytes, paced by the transfer volume of the
+    /// class, if it has one. With `reject_html`, an HTML page is an error: it
+    /// stands for a file the server does not want to give.
+    pub(crate) async fn fetch_bytes(
+        &self,
+        url: Url,
+        class: QuotaClass,
+        reject_html: bool,
+    ) -> Result<Bytes> {
+        let mut retry = self.retries(&url, class);
+        loop {
+            let attempt = async {
+                let resp = self.send(&url, class, None).await?;
+                if reject_html {
+                    check_not_html(&resp, &url)?;
                 }
+                Ok::<_, Failure>(self.read_body(resp, class).await?)
+            };
+            match attempt.await {
+                Ok(body) => return Ok(body),
+                Err(e) => retry.after(e).await?,
             }
         }
     }
@@ -378,12 +448,12 @@ impl Client {
     /// Like [`Client::get_text`], counting the request against the quota of
     /// the given class.
     pub async fn get_text_classed(&self, url: Url, class: QuotaClass) -> Result<String> {
-        Ok(self.request(url, class, None).await?.text().await?)
+        self.fetch_text(url, class, None).await
     }
 
     /// GET and return the body as bytes.
     pub async fn get_bytes(&self, url: Url) -> Result<Bytes> {
-        Ok(self.get(url).await?.bytes().await?)
+        self.fetch_bytes(url, QuotaClass::Default, false).await
     }
 
     /// GET and deserialise the body as JSON.
@@ -399,22 +469,20 @@ impl Client {
         class: QuotaClass,
     ) -> Result<T> {
         let text = self
-            .request(url, class, Some("application/json, application/ld+json"))
-            .await?
-            .text()
+            .fetch_text(url, class, Some("application/json, application/ld+json"))
             .await?;
         Ok(serde_json::from_str(&text)?)
     }
 
     /// Reads a whole body into memory, paced by the transfer volume of the
     /// class, if it has one.
-    pub(crate) async fn read_body(&self, resp: Response, class: QuotaClass) -> Result<Bytes> {
+    async fn read_body(&self, resp: Response, class: QuotaClass) -> Result<Bytes> {
         use futures::StreamExt;
         let mut out = bytes::BytesMut::with_capacity(resp.content_length().unwrap_or(0) as usize);
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
-            if let Some(b) = self.inner.quotas.bandwidth(class) {
+            if let Some(b) = self.inner.pacer.bandwidth(class) {
                 b.consume(chunk.len()).await;
             }
             out.extend_from_slice(&chunk);
@@ -426,7 +494,7 @@ impl Client {
         &self,
         class: QuotaClass,
     ) -> Option<&crate::quota::BandwidthLimiter> {
-        self.inner.quotas.bandwidth(class)
+        self.inner.pacer.bandwidth(class)
     }
 
     /// Acquires a download slot; dropped when the download finishes.
@@ -456,7 +524,7 @@ fn append(base: &Url, path: &str) -> Url {
 }
 
 /// Turns a response into an error unless the status is a success.
-async fn check_status(resp: Response) -> std::result::Result<Response, (Error, Option<Duration>)> {
+async fn check_status(resp: Response) -> std::result::Result<Response, Failure> {
     let status = resp.status();
     if status.is_success() {
         return Ok(resp);
@@ -466,11 +534,10 @@ async fn check_status(resp: Response) -> std::result::Result<Response, (Error, O
         .headers()
         .get(RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .map(Duration::from_secs);
+        .and_then(|s| parse_retry_after(s, SystemTime::now()));
     let is_text = resp
         .headers()
-        .get(reqwest::header::CONTENT_TYPE)
+        .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(|ct| ct.starts_with("text/") || ct.contains("json") || ct.contains("xml"))
         .unwrap_or(false);
@@ -479,7 +546,7 @@ async fn check_status(resp: Response) -> std::result::Result<Response, (Error, O
     } else {
         None
     };
-    let err = if status == StatusCode::NOT_FOUND {
+    let error = if status == StatusCode::NOT_FOUND {
         Error::NotFound(url)
     } else {
         Error::Http {
@@ -488,7 +555,7 @@ async fn check_status(resp: Response) -> std::result::Result<Response, (Error, O
             body,
         }
     };
-    Err((err, retry_after))
+    Err(Failure { error, retry_after })
 }
 
 fn snippet(text: &str) -> String {
@@ -507,36 +574,128 @@ fn snippet(text: &str) -> String {
     collapsed.chars().take(200).collect()
 }
 
-/// Enforces a minimum interval between requests across tasks.
-struct Throttle {
-    interval: Duration,
-    next_allowed: Mutex<Instant>,
+/// Refuses an HTML page sent in place of a file.
+pub(crate) fn check_not_html(resp: &Response, url: &Url) -> Result<()> {
+    let html = resp
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.starts_with("text/html"));
+    if html {
+        return Err(Error::Http {
+            url: url.to_string(),
+            status: resp.status().as_u16(),
+            body: Some("server returned an HTML page instead of a file".into()),
+        });
+    }
+    Ok(())
 }
 
-impl Throttle {
-    fn new(interval: Duration) -> Self {
-        Throttle {
-            interval,
-            next_allowed: Mutex::new(Instant::now()),
-        }
-    }
+/// Why one attempt at a request failed.
+pub(crate) struct Failure {
+    error: Error,
+    /// How long the server asked to wait before another attempt.
+    retry_after: Option<Duration>,
+}
 
-    async fn wait(&self) {
-        if self.interval.is_zero() {
-            return;
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Failure {
+            error,
+            retry_after: None,
         }
-        let mut next = self.next_allowed.lock().await;
-        let now = Instant::now();
-        if *next > now {
-            tokio::time::sleep(*next - now).await;
-        }
-        *next = Instant::now() + self.interval;
     }
+}
+
+/// The attempts at one request, see [`Client::retries`].
+pub(crate) struct Retries<'a> {
+    client: &'a Client,
+    url: &'a Url,
+    class: QuotaClass,
+    attempt: u32,
+}
+
+impl Retries<'_> {
+    /// Waits before the next attempt, or returns the error to give up with.
+    pub(crate) async fn after(&mut self, failure: Failure) -> Result<()> {
+        let Failure { error, retry_after } = failure;
+        let policy = &self.client.inner.retry;
+        if let Some(wait) = retry_after.filter(|w| *w > policy.max_retry_after)
+            && error.is_retryable()
+        {
+            return Err(Error::RetryLater {
+                url: self.url.to_string(),
+                status: error.status().unwrap_or_default(),
+                wait,
+            });
+        }
+        if !error.is_retryable() || self.attempt >= policy.max_attempts {
+            return Err(if self.attempt > 1 {
+                Error::RetriesExhausted {
+                    url: self.url.to_string(),
+                    attempts: self.attempt,
+                    last: Box::new(error),
+                }
+            } else {
+                error
+            });
+        }
+        let delay = retry_after.unwrap_or_else(|| policy.backoff_for(self.attempt));
+        tracing::warn!(url = %self.url, attempt = self.attempt, ?delay, %error, "retrying");
+        self.attempt += 1;
+        if retry_after.is_some() {
+            // Applies to every request of the class; `send` waits it out.
+            self.client.inner.pacer.hold(self.class, delay);
+        } else {
+            tokio::time::sleep(delay).await;
+        }
+        Ok(())
+    }
+}
+
+/// Reads a `Retry-After` header: a number of seconds or an HTTP date.
+fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date = jiff::fmt::rfc2822::DateTimeParser::new()
+        .parse_timestamp(value)
+        .ok()?;
+    // A date in the past: the wait is over.
+    Some(
+        SystemTime::from(date)
+            .duration_since(now)
+            .unwrap_or_default(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_retry_after() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_445_412_420);
+        let parse = |s| parse_retry_after(s, now);
+        assert_eq!(parse(" 12 "), Some(Duration::from_secs(12)));
+        assert_eq!(
+            parse("Wed, 21 Oct 2015 07:28:00 GMT"),
+            Some(Duration::from_secs(60))
+        );
+        assert_eq!(parse("Wed, 21 Oct 2015 07:00:00 GMT"), Some(Duration::ZERO));
+        assert_eq!(parse("soon"), None);
+    }
+
+    #[test]
+    fn backoff_grows_and_is_never_shortened() {
+        let policy = RetryPolicy::default();
+        for (attempt, seconds) in [(1, 1), (2, 2), (3, 4), (20, 60)] {
+            let base = Duration::from_secs(seconds);
+            let delay = policy.backoff_for(attempt);
+            assert!(delay >= base && delay <= base * 5 / 4, "{delay:?}");
+        }
+    }
 
     #[test]
     fn ark_paths_stay_relative() {

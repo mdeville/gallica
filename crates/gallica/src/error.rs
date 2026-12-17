@@ -46,6 +46,28 @@ pub enum Error {
     #[error("malformed JSON: {0}")]
     Json(#[from] serde_json::Error),
 
+    /// The body of an answer stopped short of its announced length.
+    #[error("truncated answer from {url}: {received} of {expected} bytes")]
+    Truncated {
+        /// The requested URL.
+        url: String,
+        /// Bytes received.
+        received: u64,
+        /// Bytes announced.
+        expected: u64,
+    },
+
+    /// The server asked to wait longer than the client is willing to.
+    #[error("{url}: the server asks to come back in {} s", .wait.as_secs())]
+    RetryLater {
+        /// The requested URL.
+        url: String,
+        /// The HTTP status code.
+        status: u16,
+        /// How long the server asked to wait.
+        wait: std::time::Duration,
+    },
+
     /// An invalid URL was built or supplied.
     #[error("invalid URL: {0}")]
     Url(#[from] url::ParseError),
@@ -93,7 +115,11 @@ impl Error {
     pub fn is_retryable(&self) -> bool {
         match self {
             Error::Http { status, .. } => matches!(*status, 408 | 429 | 500 | 502 | 503 | 504),
-            Error::Transport(e) => e.is_timeout() || e.is_connect() || e.is_request(),
+            // `is_body` and `is_decode`: the connection dropped mid-answer.
+            Error::Transport(e) => {
+                e.is_timeout() || e.is_connect() || e.is_request() || e.is_body() || e.is_decode()
+            }
+            Error::Truncated { .. } => true,
             _ => false,
         }
     }
@@ -101,7 +127,7 @@ impl Error {
     /// The HTTP status code, if this error carries one.
     pub fn status(&self) -> Option<u16> {
         match self {
-            Error::Http { status, .. } => Some(*status),
+            Error::Http { status, .. } | Error::RetryLater { status, .. } => Some(*status),
             Error::Transport(e) => e.status().map(|s| s.as_u16()),
             Error::RetriesExhausted { last, .. } => last.status(),
             _ => None,

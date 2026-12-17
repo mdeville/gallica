@@ -1,6 +1,6 @@
 //! Human readable formatting shared by the front ends.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// `1.2 MB`, `830 KB`, `12 B`.
 pub fn bytes(n: u64) -> String {
@@ -53,9 +53,56 @@ pub fn count(n: u64) -> String {
     out
 }
 
+/// A range of years as typed by the user: `1921` or `1921-1925`.
+pub fn years((from, to): (u16, u16)) -> String {
+    if from == to {
+        from.to_string()
+    } else {
+        format!("{from}-{to}")
+    }
+}
+
+/// Reads what [`years`] writes, in either order. Nothing means every year.
+pub fn parse_years(s: &str) -> Result<Option<(u16, u16)>, String> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let year = |s: &str| {
+        let s = s.trim();
+        s.parse::<u16>().map_err(|_| format!("invalid year {s:?}"))
+    };
+    let (a, b) = s.split_once('-').unwrap_or((s, s));
+    let (a, b) = (year(a)?, year(b)?);
+    Ok(Some((a.min(b), a.max(b))))
+}
+
+/// The local time of day, `14:05:09`.
+pub fn clock(at: SystemTime) -> String {
+    match jiff::Timestamp::try_from(at) {
+        Ok(t) => t
+            .to_zoned(jiff::tz::TimeZone::system())
+            .strftime("%H:%M:%S")
+            .to_string(),
+        Err(_) => "--:--:--".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn year_ranges() {
+        assert_eq!(parse_years(""), Ok(None));
+        assert_eq!(parse_years("1925-1921"), Ok(Some((1921, 1925))));
+        assert_eq!(parse_years(" 1921 "), Ok(Some((1921, 1921))));
+        assert_eq!(parse_years("x"), Err("invalid year \"x\"".into()));
+        assert!(parse_years("1921-").is_err());
+        for range in [(1921, 1921), (1921, 1925)] {
+            assert_eq!(parse_years(&years(range)), Ok(Some(range)));
+        }
+    }
 
     #[test]
     fn formats() {

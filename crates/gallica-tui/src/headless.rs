@@ -6,8 +6,7 @@ use std::time::Duration;
 use gallica_core::engine::{EventReceiver, channel};
 use gallica_core::log::LogLayer;
 use gallica_core::{
-    Action, App, Command, Engine, Event, ItemStatus, LogLevel, Phase, Resolved, TargetStatus,
-    format,
+    Action, App, Command, Engine, Event, LogLevel, Phase, Resolved, TargetStatus, format,
 };
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 
@@ -56,10 +55,11 @@ impl Printer {
     }
 }
 
-/// Runs one headless command and returns the exit code.
+/// Runs one headless command and returns the exit code. Settings are not
+/// saved: what is given here is for one invocation.
 pub async fn run(cli: &Cli, printer: &Printer, mode: Mode, target: &str) -> u8 {
     let settings = match load_settings(cli) {
-        Ok(s) => s,
+        Ok((settings, _)) => settings,
         Err(e) => {
             eprintln!("error: {e}");
             return EXIT_USAGE;
@@ -67,7 +67,7 @@ pub async fn run(cli: &Cli, printer: &Printer, mode: Mode, target: &str) -> u8 {
     };
     let (tx, rx) = channel();
     let engine = match Engine::new(&settings, tx, tokio::runtime::Handle::current()) {
-        Ok(e) => e.with_config_path(cli.config.clone()),
+        Ok(e) => e,
         Err(e) => {
             eprintln!("error: {e}");
             return EXIT_USAGE;
@@ -82,6 +82,7 @@ pub async fn run(cli: &Cli, printer: &Printer, mode: Mode, target: &str) -> u8 {
         progress: None,
         printer: printer.clone(),
         blocked: false,
+        interrupted: false,
     };
     driver.run(target).await
 }
@@ -95,6 +96,8 @@ struct Driver {
     progress: Option<Bars>,
     printer: Printer,
     blocked: bool,
+    /// Ctrl-C was pressed.
+    interrupted: bool,
 }
 
 struct Bars {
@@ -129,7 +132,11 @@ impl Driver {
                 (TargetStatus::Resolved, Phase::Ready) => break,
                 (TargetStatus::Resolved, Phase::Idle) if self.app.state.plan.is_none() => {
                     // Planning failed; the log said why.
-                    return EXIT_USAGE;
+                    return if self.blocked {
+                        EXIT_BLOCKED
+                    } else {
+                        EXIT_USAGE
+                    };
                 }
                 _ => {}
             }
@@ -167,9 +174,14 @@ impl Driver {
                     }
                 }
                 _ = &mut ctrl_c => {
-                    self.app.log(LogLevel::Warn, "Interrupted: cancelling after the current views (Ctrl-C again to abort)");
-                    self.act(Action::Cancel);
+                    if self.interrupted {
+                        self.finish_bars();
+                        return EXIT_PARTIAL;
+                    }
+                    self.interrupted = true;
                     ctrl_c = Box::pin(tokio::signal::ctrl_c());
+                    self.app.log(LogLevel::Warn, "Interrupted (Ctrl-C again to abort at once)");
+                    self.act(Action::Cancel);
                 }
             }
         }
@@ -185,27 +197,29 @@ impl Driver {
     }
 
     fn act(&mut self, action: Action) {
-        for cmd in self.app.update(action) {
-            self.engine.execute(cmd);
-        }
+        let commands = self.app.update(action);
+        self.execute(commands);
     }
 
     fn handle(&mut self, event: Event) {
-        if matches!(event, Event::Blocked(_)) {
-            self.blocked = true;
-        }
-        if let Event::Resolved(Err(e)) = &event
-            && e.contains("403")
-        {
-            self.blocked = true;
-        }
-        for cmd in self.app.apply(event) {
-            if let Command::SaveSettings(_) = cmd {
-                continue;
+        self.blocked |= match &event {
+            Event::Blocked(_) => true,
+            Event::Resolved { result: Err(e), .. } | Event::Planned { result: Err(e), .. } => {
+                e.blocked
             }
-            self.engine.execute(cmd);
-        }
+            _ => false,
+        };
+        let commands = self.app.apply(event);
+        self.execute(commands);
         self.update_bars();
+    }
+
+    fn execute(&mut self, commands: Vec<Command>) {
+        for command in commands {
+            if !matches!(command, Command::SaveSettings(_)) {
+                self.engine.execute(command);
+            }
+        }
     }
 
     fn print_info(&self) {
@@ -339,25 +353,15 @@ impl Driver {
         let p = &run.progress;
         bars.overall.set_length(p.views_total.unwrap_or(0));
         bars.overall.set_position(p.views_done);
-        let mut msg = format!(
+        bars.overall.set_message(format!(
             "{}/{} items, {}, {}",
             p.items_done,
             p.items_total,
             format::bytes(p.bytes),
-            format::rate(p.rate())
-        );
-        if let Some(eta) = p.eta() {
-            msg.push_str(&format!(", ETA {}", format::duration(eta)));
-        }
-        if let Some((class, left)) = p.current_quota_wait() {
-            msg.push_str(&format!(", quota {class:?} {}", format::duration(left)));
-        }
-        bars.overall.set_message(msg);
-        if let Some((i, it)) = run
-            .items
-            .iter()
-            .enumerate()
-            .find(|(_, it)| it.status == ItemStatus::Fetching)
+            p.pace().join(", ")
+        ));
+        if let Some(i) = run.current
+            && let Some(it) = run.items.get(i)
         {
             let name = self
                 .app
@@ -384,19 +388,12 @@ impl Driver {
             let _ = bars.multi.clear();
             self.printer.set_bars(None);
         }
-        let p = &self.app.state.run.progress;
-        println!(
-            "{}: {} items, {} views, {} in {}{}",
-            self.app.state.run.phase.label(),
-            p.items_done,
-            p.views_done,
-            format::bytes(p.bytes),
-            format::duration(p.elapsed()),
-            if p.failed_items > 0 {
-                format!(", {} failed", p.failed_items)
-            } else {
-                String::new()
-            }
-        );
+        let run = &self.app.state.run;
+        let outcome = if self.interrupted {
+            "Cancelled"
+        } else {
+            run.phase.label()
+        };
+        println!("{outcome}: {}", run.progress.summary());
     }
 }

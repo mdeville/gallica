@@ -14,19 +14,22 @@
 
 pub mod app;
 pub mod engine;
+pub mod files;
 pub mod format;
 pub mod job;
 pub mod layout;
 pub mod log;
 pub mod messages;
 pub mod plan;
+pub mod prompt;
 pub mod settings;
 pub mod state;
 
 pub use app::App;
 pub use engine::Engine;
 pub use log::{LogBuffer, LogEntry, LogLevel, Verbosity};
-pub use messages::{Action, Command, Event, ItemOutcome};
+pub use messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
+pub use prompt::Confirm;
 pub use settings::{Settings, VariantSpec};
 pub use state::{
     AppState, Estimate, ItemId, ItemState, ItemStatus, Phase, Plan, PlanItem, Progress, Resolved,

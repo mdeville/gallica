@@ -27,7 +27,8 @@ resume later. The same workflow is offered in three ways:
   front ends therefore have the same shape, panel for panel, and the
   non-drawing code is shared outright. `eframe` runs on Linux, macOS and
   Windows (and the web, which we do not target) through `winit`.
-  `egui_extras` provides image loading for page previews.
+  `egui_extras` provides the queue table; page previews are decoded in the
+  background with `image`.
 - **Headless:** `clap` for arguments, `indicatif` for progress bars.
 - **Shared:** `tokio` runtime, `config` to load
   settings (file and environment) and `toml` to save them, `serde_json` for
@@ -69,7 +70,8 @@ Front end ───────────────────▶ App ◀�
   transition, unit tested without any I/O.
 - `Engine`: owns the `gallica::Client` and the tokio runtime handle, executes
   `Command`s as tasks, emits `Event`s. Supports pause (a `watch` gate checked
-  between views) and cancel (a `CancellationToken`).
+  between views) and cancel (a `CancellationToken`, which drops the requests in
+  flight or waiting for a quota).
 
 ### 4.1 State
 
@@ -114,15 +116,20 @@ pub enum Action {
 }
 
 pub enum Event {
-    Resolved(Result<Resolved, String>),
-    Planned(Result<Plan, String>),
+    Resolved { request: RequestId, result: Result<Resolved, Failure> },
+    Planned { request: RequestId, result: Result<Plan, Failure> },
     ItemStarted(ItemId), ViewDone { item: ItemId, view: u32, bytes: u64, skipped: bool },
     ItemFinished(ItemId, Result<(), String>),
     QuotaWait { class: QuotaClass, for_: Duration },
     Log(LogLevel, String),
-    RunFinished { failed: u32 },
+    Blocked(String), RunFailed(String),
+    RunFinished { failed: u32, cancelled: bool },
 }
 ```
+
+Resolving, planning and opening a job carry a number. Only the answer to the
+latest one counts: `App` ignores the others, and the engine stops working on
+them.
 
 ### 4.3 Settings
 
@@ -132,8 +139,9 @@ Persisted as TOML in the platform config directory
 layering, last wins: the defaults, the file (optional), then `GALLICA_*`
 environment variables (`GALLICA_CONTACT`, `GALLICA_OUTPUT_DIR`, and `__` for
 nested keys: `GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE`). The UI and CLI flags then
-override per run. Saving writes the TOML file, including any values that came
-from the environment.
+override per run. `App` keeps the settings of the file apart from those in
+force: saving writes the file's plus the changes made in the UI, never the
+values of the environment, of the flags or of an opened job.
 
 ```toml
 contact = "you@example.org"          # appended to the User-Agent; required before a run
@@ -142,7 +150,8 @@ variant = "highres"                   # highres | medres | width:<px> | full
 overwrite = false
 save_text = false                     # also fetch texteBrut per issue (6/min quota)
 [quotas]                              # optional overrides if the BnF grants more;
-requests_per_minute = 150             # a limit left out of the table is off
+requests_per_minute = 150             # a limit left out keeps the BnF's figure,
+pdfs_per_minute = "unlimited"         # and this lifts one
 iiif_images_per_minute = 100
 iiif_bytes_per_minute = 15000000
 ```
@@ -155,7 +164,9 @@ iiif_bytes_per_minute = 15000000
    producing one item per issue (`max_issues` truncates, for test runs). View
    counts are unknown until each issue's `pagination` is fetched during the
    run, so the estimate uses the known average (8 views per issue for the
-   periodical sampled) until real numbers replace it.
+   periodical sampled) until real numbers replace it. The engine keeps the
+   lists until the next resolution, so planning again only asks for years not
+   seen yet; another variant only changes the estimate, without any request.
 3. Estimate: requests per quota class (metadata calls are `Default`, images
    follow the variant's class), then the slowest of `Quotas::minimum_duration`
    for the images and the texts, `minimum_transfer_duration` for the 15 MB
@@ -166,14 +177,18 @@ iiif_bytes_per_minute = 15000000
 ### 4.5 Run
 
 Items are processed sequentially (the quotas make parallel issues pointless);
-views inside an item are fetched with the SDK's bounded concurrency. Per item:
+views inside an item are fetched with the SDK's bounded concurrency. The
+metadata of the next item is asked while the images of the current one are
+fetched. Per item:
 
-1. `oai_record` → write `metadata.json` (Dublin Core + typedoc + OCR quality).
+1. `oai_record` → write `metadata.json` (Dublin Core + typedoc + OCR quality,
+   and the variant of the images in the folder).
 2. `pagination` → view list with master sizes → update totals.
 3. For each view, `download_view` with the chosen variant, a `width:<px>`
    being brought down to the width of the view's master, above which Gallica
    answers 400. Existing files are skipped by the SDK, which is what makes a
-   re-run a resume.
+   re-run a resume. If the folder holds images of another variant, the new
+   ones go to `.replacing-<variant>/` and take their place once complete.
 4. Optionally `text` → `text.txt` (plain text since the gateway).
 5. Write `done.json` (variant, view count, timestamp). On a later run an item
    with a matching `done.json` is skipped without any request.
@@ -182,7 +197,8 @@ Errors on one view are retried by the SDK; a persistent failure marks the item
 `Failed` with the message, and the run continues. A refusal (HTTP 403, which
 the gateway keeps distinct from the 429 of a quota) is reported as one clear
 log line, and the run stops, since every further request would fail the same
-way.
+way. So do a full disk, a folder that cannot be written and a `Retry-After`
+longer than 15 minutes.
 
 ### 4.6 Output layout
 
@@ -201,7 +217,8 @@ way.
 
 Titles are sanitised for file systems (no `/ \ : * ? " < > |`, trimmed, at
 most 80 characters). A `job.json` at the root of each target directory stores
-the plan and settings of the last run so `OpenJob` can restore it.
+the plan and settings of the last run so `OpenJob` can restore it, without the
+contact address, the quotas and the base URL.
 
 ### 4.7 Logging
 
@@ -307,7 +324,7 @@ level (see 4.7).
   wiremock Gallica that serves the real fixtures, checking the output layout,
   resume (second run makes no image request), pause/cancel, failure handling.
 - `gallica-tui`: render tests with ratatui's `TestBackend` on fixed states
-  (snapshot the buffer as text); key handling tests mapping keys to actions.
+  (snapshot the buffer as text, with `insta`); key handling tests mapping keys to actions.
 - `gallica-gui`: compiled and clippy-checked in CI; behaviour lives in the core.
   Manual testing by Matthew, since this environment has no display.
 - Live runs: by Matthew, once the BnF answers about automated access.
