@@ -1,6 +1,7 @@
 //! Cost estimates.
 
 use gallica::QuotaClass;
+use gallica::iiif::MAX_DIMENSION;
 
 use crate::settings::{Settings, VariantSpec};
 use crate::state::{Estimate, PlanItem, Resolved};
@@ -16,11 +17,13 @@ pub fn bytes_guess_per_view(variant: VariantSpec) -> u64 {
         VariantSpec::MedRes => 90_000,
         VariantSpec::HighRes => 300_000,
         VariantSpec::Width(w) => {
-            // Scale a 3 MB master (about 4300 px wide) by the area ratio.
-            let ratio = (w as f64 / 4300.0).min(1.0);
-            ((3_000_000.0 * ratio * ratio) as u64).max(20_000)
+            // Scale a newspaper page, 650 kB at 1500 px wide, by the area
+            // ratio.
+            let ratio = w.min(MAX_DIMENSION) as f64 / MAX_DIMENSION as f64;
+            ((650_000.0 * ratio * ratio) as u64).max(20_000)
         }
-        VariantSpec::Full => 3_000_000,
+        // Half the master: about 2400×3300 px for a newspaper page.
+        VariantSpec::Full => 1_500_000,
     }
 }
 
@@ -38,12 +41,6 @@ pub fn estimate(resolved: &Resolved, items: &[PlanItem], settings: &Settings) ->
     } else {
         0
     };
-    let mut minimum = quotas.minimum_duration(image_class, views);
-    if text_requests > 0
-        && let Some(t) = quotas.minimum_duration(QuotaClass::Text, text_requests)
-    {
-        minimum = Some(minimum.unwrap_or_default().max(t));
-    }
     // Two metadata requests per item (record, page list), plus the per-year
     // issue lists already made while planning a periodical.
     let metadata_requests = 2 * items.len() as u64
@@ -56,6 +53,20 @@ pub fn estimate(resolved: &Resolved, items: &[PlanItem], settings: &Settings) ->
         } else {
             0
         };
+    let bytes_guess = views * bytes_guess_per_view(settings.variant);
+    // The slowest of the limits decides: the image class, its transfer
+    // volume, the text exports, and the ceiling shared by every request.
+    let minimum = [
+        quotas.minimum_duration(image_class, views),
+        quotas.minimum_transfer_duration(image_class, bytes_guess),
+        quotas
+            .minimum_duration(QuotaClass::DocumentText, text_requests)
+            .filter(|_| text_requests > 0),
+        quotas.minimum_duration_overall(metadata_requests + views + text_requests),
+    ]
+    .into_iter()
+    .flatten()
+    .max();
     Estimate {
         items: items.len(),
         views,
@@ -65,7 +76,7 @@ pub fn estimate(resolved: &Resolved, items: &[PlanItem], settings: &Settings) ->
         image_class,
         text_requests,
         minimum,
-        bytes_guess: views * bytes_guess_per_view(settings.variant),
+        bytes_guess,
     }
 }
 
@@ -103,21 +114,36 @@ mod tests {
         assert_eq!(e.items, 20);
         assert_eq!(e.views, 160);
         assert!(!e.views_known);
-        assert_eq!(e.image_class, QuotaClass::FullResImage);
-        assert_eq!(e.minimum, Some(std::time::Duration::from_secs(60 * 31)));
+        assert_eq!(e.image_class, QuotaClass::IiifImage);
+        // 240 MB at 15 MB per minute, the first 15 MB being free.
+        assert_eq!(e.minimum, Some(std::time::Duration::from_secs(60 * 15)));
         assert_eq!(e.metadata_requests, 40 + 2);
-        assert_eq!(e.bytes_guess, 160 * 3_000_000);
+        assert_eq!(e.bytes_guess, 160 * 1_500_000);
 
-        settings.variant = VariantSpec::Width(1000);
+        // 200 previews: 50 per minute.
+        settings.variant = VariantSpec::HighRes;
         let e = estimate(&resolved, &items(20, Some(10)), &settings);
         assert!(e.views_known);
         assert_eq!(e.views, 200);
-        assert_eq!(e.image_class, QuotaClass::Default);
-        assert_eq!(e.minimum, None);
+        assert_eq!(e.image_class, QuotaClass::Preview);
+        assert_eq!(e.minimum, Some(std::time::Duration::from_secs(60 * 3)));
 
+        // 20 whole texts at 6 per minute take as long.
         settings.save_text = true;
         let e = estimate(&resolved, &items(20, Some(10)), &settings);
         assert_eq!(e.text_requests, 20);
         assert_eq!(e.minimum, Some(std::time::Duration::from_secs(60 * 3)));
+
+        // Many small items: the ceiling of 150 requests per minute decides,
+        // with 420 metadata and 200 image requests here.
+        settings.save_text = false;
+        settings.variant = VariantSpec::Width(300);
+        let e = estimate(&resolved, &items(200, Some(1)), &settings);
+        assert_eq!(e.metadata_requests, 420);
+        assert_eq!(e.minimum, Some(std::time::Duration::from_secs(60 * 4)));
+
+        settings.quotas = Some(gallica::Quotas::unlimited());
+        let e = estimate(&resolved, &items(200, Some(1)), &settings);
+        assert_eq!(e.minimum, None);
     }
 }

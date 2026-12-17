@@ -182,26 +182,27 @@ mod tests {
 ///
 /// | Variant | Typical size | BnF quota |
 /// |---|---|---|
-/// | [`ImageVariant::Full`] | master size, ~4300×6000 px for a newspaper page | 5 per minute |
-/// | [`ImageVariant::Width`] above 1000 px | as requested | 5 per minute |
-/// | [`ImageVariant::Width`] up to 1000 px | as requested | general throttle only |
-/// | [`ImageVariant::Preview`] `HighRes` | fits in 1024×1536 px | 50 per minute |
-/// | [`ImageVariant::Preview`] other sizes | 512×768 px and below | general throttle only |
+/// | [`ImageVariant::Full`] | half the master, ~2400×3300 px and 1.5 MB for a newspaper page | 100 per minute and 15 MB per minute, so about 10 per minute |
+/// | [`ImageVariant::Width`] | as requested, 1500 px at most | 100 per minute and 15 MB per minute |
+/// | [`ImageVariant::Preview`] | `HighRes` fits in 1024×1536 px | 50 per minute |
 ///
 /// The default is the `HighRes` preview: pre-computed on Gallica's side,
-/// readable, and fast enough to fetch whole collections. Full resolution is an
-/// explicit opt-in.
+/// readable, and fast enough to fetch whole collections. The master
+/// resolution is not served for a whole page (see [`iiif`]).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub enum ImageVariant {
-    /// The full image at master resolution through IIIF.
+    /// The full image at the largest size IIIF serves: half the master
+    /// resolution.
     Full {
         /// Output format.
         format: iiif::Format,
     },
     /// The full image scaled to the given width through IIIF.
     Width {
-        /// Width in pixels; the height follows the aspect ratio.
+        /// Width in pixels, [`iiif::MAX_DIMENSION`] at most; the height
+        /// follows the aspect ratio. Gallica refuses a width above the
+        /// master's: see [`ImageVariant::for_master_width`].
         width: u32,
         /// Output format.
         format: iiif::Format,
@@ -220,7 +221,7 @@ impl Default for ImageVariant {
 }
 
 impl ImageVariant {
-    /// Full resolution JPEG.
+    /// The largest JPEG of the whole view.
     pub fn full() -> Self {
         ImageVariant::Full {
             format: iiif::Format::Jpg,
@@ -249,14 +250,29 @@ impl ImageVariant {
         }
     }
 
+    /// The variant to ask for a view whose master image is `master_width`
+    /// pixels wide: a [`ImageVariant::Width`] is brought down to what
+    /// Gallica accepts, the other variants are returned as they are.
+    ///
+    /// Without it, asking for 1000 px of a master 900 px wide fails with
+    /// HTTP 400. The master width comes from [`View::width`].
+    pub fn for_master_width(self, master_width: Option<u32>) -> Self {
+        match self {
+            ImageVariant::Width { width, format } => ImageVariant::Width {
+                width: width
+                    .min(iiif::MAX_DIMENSION)
+                    .min(master_width.filter(|w| *w > 0).unwrap_or(u32::MAX)),
+                format,
+            },
+            other => other,
+        }
+    }
+
     /// The quota class requests of this variant are counted against.
     pub fn quota_class(&self) -> QuotaClass {
         match self {
             ImageVariant::Preview(size) => size.quota_class(),
-            other => other
-                .iiif_request()
-                .map(|r| r.quota_class())
-                .unwrap_or(QuotaClass::Default),
+            _ => QuotaClass::IiifImage,
         }
     }
 
@@ -274,9 +290,10 @@ impl ImageVariant {
         format!("f{view:04}.{}", self.extension())
     }
 
-    /// `true` when the variant is counted against the strictest quota.
+    /// `true` when the variant asks IIIF for the largest image it serves,
+    /// which the transfer volume of the BnF makes the slowest choice.
     pub fn is_full_resolution(&self) -> bool {
-        self.quota_class() == QuotaClass::FullResImage
+        self.iiif_request().is_some_and(|r| r.is_largest())
     }
 }
 
@@ -332,31 +349,34 @@ mod variant_tests {
     fn variants_map_to_urls_quotas_and_names() {
         let c = Client::new();
         let ark = Ark::new("bpt6k961287k").unwrap();
+        let iiif =
+            "https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k961287k";
 
         let v = ImageVariant::default();
         assert_eq!(v, ImageVariant::Preview(PreviewSize::HighRes));
         assert_eq!(
             c.view_image_url(&ark, 3, &v).unwrap().as_str(),
-            "https://gallica.bnf.fr/ark:/12148/bpt6k961287k/f3.highres"
+            "https://openapi.bnf.fr/image/gallica/1.0.0/ark:/12148/bpt6k961287k/f3.highres"
         );
-        assert_eq!(v.quota_class(), QuotaClass::HighResPreview);
+        assert_eq!(v.quota_class(), QuotaClass::Preview);
         assert_eq!(v.file_name(3), "f0003.jpg");
         assert!(!v.is_full_resolution());
 
         let v = ImageVariant::full();
         assert_eq!(
             c.view_image_url(&ark, 12, &v).unwrap().as_str(),
-            "https://gallica.bnf.fr/iiif/ark:/12148/bpt6k961287k/f12/full/full/0/native.jpg"
+            format!("{iiif}/f12/full/max/0/default.jpg")
         );
+        assert_eq!(v.quota_class(), QuotaClass::IiifImage);
         assert!(v.is_full_resolution());
 
         let v = ImageVariant::width(1000);
         assert_eq!(
             c.view_image_url(&ark, 1, &v).unwrap().as_str(),
-            "https://gallica.bnf.fr/iiif/ark:/12148/bpt6k961287k/f1/full/1000,/0/native.jpg"
+            format!("{iiif}/f1/full/1000,/0/default.jpg")
         );
-        assert_eq!(v.quota_class(), QuotaClass::Default);
-        assert!(ImageVariant::width(1001).is_full_resolution());
+        assert_eq!(v.quota_class(), QuotaClass::IiifImage);
+        assert!(!v.is_full_resolution());
 
         let v = ImageVariant::Width {
             width: 800,
@@ -367,7 +387,21 @@ mod variant_tests {
 
         assert_eq!(
             ImageVariant::Preview(PreviewSize::MedRes).quota_class(),
-            QuotaClass::Default
+            QuotaClass::Preview
+        );
+    }
+
+    #[test]
+    fn widths_follow_the_master() {
+        let w = |width, master| ImageVariant::width(width).for_master_width(master);
+        assert_eq!(w(1000, Some(4888)), ImageVariant::width(1000));
+        assert_eq!(w(1000, Some(900)), ImageVariant::width(900));
+        assert_eq!(w(3000, Some(4888)), ImageVariant::width(1500));
+        assert_eq!(w(3000, None), ImageVariant::width(1500));
+        assert_eq!(w(1000, Some(0)), ImageVariant::width(1000));
+        assert_eq!(
+            ImageVariant::full().for_master_width(Some(10)),
+            ImageVariant::full()
         );
     }
 }

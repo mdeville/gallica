@@ -15,8 +15,12 @@ use crate::error::ArkError;
 /// The BnF name assigning authority number.
 pub const BNF_NAAN: &str = "12148";
 
-/// Default Gallica base URL.
+/// The Gallica web site: landing pages of the documents, and the few
+/// services the API gateway does not offer.
 pub const GALLICA_BASE_URL: &str = "https://gallica.bnf.fr/";
+
+/// The BnF API gateway the Gallica APIs are served from.
+pub const GALLICA_API_BASE_URL: &str = "https://openapi.bnf.fr/";
 
 /// What kind of resource an ARK designates, inferred from its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -49,8 +53,8 @@ impl Ark {
         })
     }
 
-    /// Parses an ARK from a bare name, an `ark:/12148/...` identifier or a
-    /// Gallica URL.
+    /// Parses an ARK from a bare name, an `ark:/12148/...` identifier, a
+    /// Gallica URL or a URL of the API gateway.
     ///
     /// Accepted forms include:
     /// - `bpt6k961287k`
@@ -60,6 +64,7 @@ impl Ark {
     /// - `https://gallica.bnf.fr/ark:/12148/bpt6k961287k/f3.item.zoom`
     /// - `https://gallica.bnf.fr/ark:/12148/bpt6k961287k.texteBrut?rk=...`
     /// - `https://gallica.bnf.fr/iiif/ark:/12148/bpt6k961287k/f1/full/full/0/native.jpg`
+    /// - `https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k961287k/f1/full/max/0/default.jpg`
     pub fn parse(input: &str) -> Result<Self, ArkError> {
         let input = input.trim();
         if input.is_empty() {
@@ -74,7 +79,7 @@ impl Ark {
                 let url =
                     Url::parse(rest).map_err(|_| ArkError::Unrecognized(input.to_string()))?;
                 let host = url.host_str().unwrap_or("").to_ascii_lowercase();
-                if !host.ends_with("gallica.bnf.fr") && host != "gallica.bnf.fr" {
+                if !host.ends_with("gallica.bnf.fr") && host != "openapi.bnf.fr" {
                     return Err(ArkError::UnsupportedHost(host));
                 }
                 // Keep only the path; query and fragment are irrelevant.
@@ -341,6 +346,16 @@ mod tests {
     fn parses_iiif_url() {
         let ark = Ark::parse(
             "https://gallica.bnf.fr/iiif/ark:/12148/btv1b90017179/f15/0,1900,2400,1200/full/0/native.jpg",
+        )
+        .unwrap();
+        assert_eq!(ark.name(), "btv1b90017179");
+        assert_eq!(ark.page(), Some(15));
+    }
+
+    #[test]
+    fn parses_gateway_url() {
+        let ark = Ark::parse(
+            "https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/btv1b90017179/f15/full/max/0/default.jpg",
         )
         .unwrap();
         assert_eq!(ark.name(), "btv1b90017179");

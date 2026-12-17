@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<results ResultsGenerationSearchTime="0:00:00.029" countResults="1" searchTime="29">
+    <query>paris</query>
+    <items>
+        <item>
+            <altoid countResults="5">
+                <altoidstring height="36" highlightStyle="0" hpos="185" vpos="594" width="237">PAG_00000001_ST000077</altoidstring>
+                <altoidstring height="30" highlightStyle="0" hpos="540" vpos="665" width="95">PAG_00000001_ST000082</altoidstring>
+                <altoidstring height="27" highlightStyle="0" hpos="3588" vpos="647" width="93">PAG_00000001_ST000105</altoidstring>
+                <altoidstring height="30" highlightStyle="0" hpos="1422" vpos="1857" width="118">PAG_00000001_ST000205</altoidstring>
+                <altoidstring height="30" highlightStyle="0" hpos="3383" vpos="1730" width="108">PAG_00000001_ST000258</altoidstring>
+            </altoid>
+            <p_id>PAG_1</p_id>
+            <p_width>4318</p_width>
+            <p_height>6085</p_height>
+            <content/>
+            <events/>
+        </item>
+    </items>
+</results>

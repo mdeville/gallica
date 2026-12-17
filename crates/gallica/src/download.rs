@@ -127,7 +127,7 @@ impl Client {
             &tmp,
             total,
             options.progress.as_ref(),
-            self.bandwidth_limiter(),
+            self.bandwidth_limiter(class),
         )
         .await;
         match result {

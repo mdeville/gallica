@@ -22,42 +22,44 @@ fn xml(name: &str) -> ResponseTemplate {
 async fn mock_gallica() -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/services/Issues"))
+        .and(path("/date/periodique/gallica/1.0.0/Issues"))
         .and(query_param("date", "1921"))
         .respond_with(xml("issues_1921.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/Issues"))
+        .and(path("/date/periodique/gallica/1.0.0/Issues"))
         .and(query_param("date", "1905"))
         .respond_with(xml("issues_1921.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/Issues"))
+        .and(path("/date/periodique/gallica/1.0.0/Issues"))
         .respond_with(xml("issues_years.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/OAIRecord"))
+        .and(path("/document/oaidc/gallica/1.0.0/OAIRecord"))
         .respond_with(xml("oairecord.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/Pagination"))
+        .and(path("/document/pagination/gallica/1.0.0/Pagination"))
         .respond_with(xml("pagination.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path_regex(
-            r"^/ark:/12148/bpt6k96126[34][cr]/f[1-8]\.highres$",
+            r"^/image/gallica/1\.0\.0/ark:/12148/bpt6k96126[34][cr]/f[1-8]\.highres$",
         ))
         .respond_with(ResponseTemplate::new(200).set_body_raw(vec![0xFFu8; 1000], "image/jpeg"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path_regex(r"\.texteBrut$"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("<html>texte</html>"))
+        .and(path_regex(
+            r"^/texte/brut/gallica/1\.0\.0/ark:/12148/\w+\.texteBrut$",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_string("texte"))
         .mount(&server)
         .await;
     server
@@ -176,7 +178,7 @@ async fn downloads_a_periodical_and_resumes() {
     }
     assert!(issue.join("metadata.json").is_file());
     assert!(issue.join("done.json").is_file());
-    assert!(!issue.join("text.html").exists());
+    assert!(!issue.join("text.txt").exists());
     let meta: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(issue.join("metadata.json")).unwrap())
             .unwrap();
@@ -224,7 +226,7 @@ async fn downloads_a_document_with_text() {
     s.variant = VariantSpec::Width(500);
     Mock::given(method("GET"))
         .and(path_regex(
-            r"^/iiif/ark:/12148/bpt6k961263c/f[1-8]/full/500,/0/native\.jpg$",
+            r"^/image/iiif/gallica/1\.0\.0/image/v3/ark:/12148/bpt6k961263c/f[1-8]/full/500,/0/default\.jpg$",
         ))
         .respond_with(ResponseTemplate::new(200).set_body_raw(vec![1u8; 10], "image/jpeg"))
         .expect(8)
@@ -256,8 +258,8 @@ async fn downloads_a_document_with_text() {
     let dir = out.path().join("bpt6k961263c - Les Belles images");
     assert!(dir.join("f0001.jpg").is_file());
     assert_eq!(
-        std::fs::read_to_string(dir.join("text.html")).unwrap(),
-        "<html>texte</html>"
+        std::fs::read_to_string(dir.join("text.txt")).unwrap(),
+        "texte"
     );
     assert!(dir.join("done.json").is_file());
 }
@@ -266,7 +268,7 @@ async fn downloads_a_document_with_text() {
 async fn a_challenge_stops_the_run() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/services/OAIRecord"))
+        .and(path("/document/oaidc/gallica/1.0.0/OAIRecord"))
         .respond_with(
             ResponseTemplate::new(403).set_body_raw("<html>Just a moment...</html>", "text/html"),
         )

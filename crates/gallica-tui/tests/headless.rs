@@ -18,29 +18,29 @@ fn xml(name: &str) -> ResponseTemplate {
 async fn mock_gallica() -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/services/Issues"))
+        .and(path("/date/periodique/gallica/1.0.0/Issues"))
         .and(query_param("date", "1921"))
         .respond_with(xml("issues_1921.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/Issues"))
+        .and(path("/date/periodique/gallica/1.0.0/Issues"))
         .and(query_param("date", "1905"))
         .respond_with(xml("issues_1921.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/Issues"))
+        .and(path("/date/periodique/gallica/1.0.0/Issues"))
         .respond_with(xml("issues_years.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/OAIRecord"))
+        .and(path("/document/oaidc/gallica/1.0.0/OAIRecord"))
         .respond_with(xml("oairecord.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/Pagination"))
+        .and(path("/document/pagination/gallica/1.0.0/Pagination"))
         .respond_with(xml("pagination.xml"))
         .mount(&server)
         .await;

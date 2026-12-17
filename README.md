@@ -43,37 +43,45 @@ output folder, image variant, quotas) persist in the platform configuration
 directory as `config.toml` (`~/.config/gallica/config.toml` on Linux), or the
 file given with `--config`. `GALLICA_*` environment variables override the file,
 e.g. `GALLICA_CONTACT=you@example.org`; use `__` for nested keys
-(`GALLICA_QUOTAS__TEXTS_PER_MINUTE=10`).
+(`GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE=10`).
 
 ## The SDK
 
 The `gallica` crate wraps the public BnF APIs documented on
-[api.bnf.fr](https://api.bnf.fr/fr/recherche?f%5B0%5D=categories%3A1158):
+[api.bnf.fr](https://api.bnf.fr/fr/recherche?f%5B0%5D=categories%3A1158), at
+the addresses of the API gateway, `openapi.bnf.fr`, they
+[moved to](https://api.bnf.fr/fr/migrer-vers-les-nouveaux-points-dacces-gallica):
 
 | API | Module | What it gives you |
 |-----|--------|-------------------|
-| [Document](https://api.bnf.fr/fr/api-document-de-gallica) | `document` | `Issues` (years and issues of a periodical), `OAIRecord` (bibliographic record), `Pagination` (views of a document), `ContentSearch` (full text search inside a document), `Toc`, plain text (`texteBrut`), ALTO OCR, PDF and preview images |
-| [Search](https://api.bnf.fr/fr/api-gallica-de-recherche) | `sru` | SRU 1.2 searches with CQL queries, paging, and a small CQL builder |
-| [IIIF](https://api.bnf.fr/fr/api-iiif-de-recuperation-des-images-de-gallica) | `iiif` | Image API URLs (region, size, rotation, quality, format), `info.json`, Presentation manifests, image download |
+| [Document](https://api.bnf.fr/fr/metadonnees-et-structure-des-documents-gallica) and [text](https://api.bnf.fr/fr/rechercher-et-recuperer-le-texte-des-documents-gallica) | `document` | `Issues` (years and issues of a periodical), `OAIRecord` (bibliographic record), `Pagination` (views of a document), `ContentSearch` (full text search inside a document), `Toc`, plain text (`texteBrut`), ALTO OCR, PDF and preview images |
+| [Search](https://api.bnf.fr/fr/rechercher-des-documents-dans-gallica) | `sru` | SRU 1.2 searches with CQL queries, paging, and a small CQL builder |
+| [IIIF](https://api.bnf.fr/fr/acceder-aux-images-et-aux-manifestes-iiif-de-gallica) | `iiif` | Image API 3 URLs (region, size, rotation, quality, format), `info.json`, Presentation 3 manifests, image download |
 
 On top of those, `collection` resolves any Gallica URL or ARK into either a
 periodical or a document, enumerates the issues of a periodical and the views
 of a document; `download` streams files to disk through a temporary file.
 
-The client throttles requests (250 ms apart by default), bounds concurrent
+The PDF export is the one service the gateway does not offer: `pdf_url` still
+points at `gallica.bnf.fr`.
+
+The client throttles requests (400 ms apart by default), bounds concurrent
 downloads (2 by default) and retries transient failures (HTTP 429/5xx,
 timeouts) with exponential backoff, honouring `Retry-After`. It also enforces
-the [usage quotas published by the BnF](https://api.bnf.fr/fr/node/232) on
-its own side: 5 full-resolution IIIF images, 50 `highres` previews, 4 PDFs
-and 5 `texteBrut` exports per minute, and 832 KB/s of download bandwidth.
+the [usage quotas published by the BnF](https://api.bnf.fr/fr/conditions-dutilisation-et-quotas-des-api-gallica)
+on its own side, per minute: 150 requests in all, 10 searches, 50 preview
+images, 6 whole `texteBrut` exports and 20 of a single view, 6 ALTO files,
+5 IIIF manifests, 100 `info.json`, and 100 IIIF images within 15 MB.
 See `Quotas` to adjust them.
 
 How page images are fetched is a single choice, `ImageVariant`: the
 `highres` preview by default (about 1024×1536 px, 50 per minute), an IIIF image
-capped to a width (up to 1000 px stays outside the strict quota), or the full
-master resolution as an explicit opt-in (5 per minute, so a whole newspaper
-title takes days). `Quotas::minimum_duration` estimates the time a given
-number of requests needs under those limits.
+of a given width (1500 px at most), or the largest image IIIF serves as an
+explicit opt-in. That one is half the master resolution, about 1.5 MB for a
+newspaper page, so 15 MB per minute means some 10 pages per minute: the
+gateway no longer serves a whole page at master resolution.
+`Quotas::minimum_duration` and `Quotas::minimum_transfer_duration` estimate
+the time a download needs under those limits.
 
 ```rust
 use gallica::{Client, Resource, iiif::ImageRequest, download::DownloadOptions};
@@ -127,7 +135,7 @@ cargo build
 cargo test
 ```
 
-Tests run against a local mock server; nothing talks to gallica.bnf.fr.
+Tests run against a local mock server; nothing talks to the BnF.
 
 ## Being a good citizen
 

@@ -9,7 +9,7 @@
 //!       1921-11-03 bpt6k961263c/            "<date> <ark>"
 //!         metadata.json
 //!         f0001.jpg …
-//!         text.html                          only with save_text
+//!         text.txt                           only with save_text
 //!         done.json
 //!   bpt6k961287k - Les Belles images/       single document: same inner layout
 //! ```
@@ -23,7 +23,7 @@ pub const METADATA_FILE: &str = "metadata.json";
 /// Per-item completion marker.
 pub const DONE_FILE: &str = "done.json";
 /// Per-item plain text export.
-pub const TEXT_FILE: &str = "text.html";
+pub const TEXT_FILE: &str = "text.txt";
 /// Per-target description of the last run.
 pub const JOB_FILE: &str = "job.json";
 /// Per-periodical description.

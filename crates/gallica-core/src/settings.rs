@@ -6,6 +6,7 @@ use std::str::FromStr;
 
 use config::{Config, Environment, File, FileFormat};
 use gallica::document::PreviewSize;
+use gallica::iiif::MAX_DIMENSION;
 use gallica::{ClientBuilder, DEFAULT_USER_AGENT, ImageVariant, QuotaClass, Quotas};
 use serde::{Deserialize, Serialize};
 
@@ -194,7 +195,7 @@ impl Settings {
 /// `highres`, `medres`, `lowres`, `thumbnail`, `width:<px>`, `full`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum VariantSpec {
-    /// Pre-computed preview fitting in 1024×1536 px (50 per minute).
+    /// Pre-computed preview fitting in 1024×1536 px.
     #[default]
     HighRes,
     /// Pre-computed preview fitting in 512×768 px.
@@ -203,9 +204,10 @@ pub enum VariantSpec {
     LowRes,
     /// Pre-computed preview fitting in 128×192 px.
     Thumbnail,
-    /// IIIF image scaled to this width (above 1000 px: 5 per minute).
+    /// IIIF image scaled to this width, 1500 px at most.
     Width(u32),
-    /// Master resolution through IIIF (5 per minute).
+    /// The largest image IIIF serves: half the master resolution. The 15 MB
+    /// per minute of the BnF make it the slowest choice.
     Full,
 }
 
@@ -237,7 +239,8 @@ impl VariantSpec {
         self.to_image_variant().quota_class()
     }
 
-    /// `true` for the strictest quota (5 per minute).
+    /// `true` for the largest images, which the transfer volume of the BnF
+    /// limits to a few per minute.
     pub fn is_full_resolution(self) -> bool {
         self.to_image_variant().is_full_resolution()
     }
@@ -246,12 +249,14 @@ impl VariantSpec {
     pub fn description(self) -> String {
         match self {
             VariantSpec::HighRes => "highres preview, fits 1024×1536 px, 50/min".into(),
-            VariantSpec::MedRes => "medres preview, fits 512×768 px".into(),
-            VariantSpec::LowRes => "lowres preview, fits 256×384 px".into(),
-            VariantSpec::Thumbnail => "thumbnail, fits 128×192 px".into(),
-            VariantSpec::Width(w) if w > 1000 => format!("IIIF {w} px wide, 5/min"),
-            VariantSpec::Width(w) => format!("IIIF {w} px wide"),
-            VariantSpec::Full => "full resolution (~4300×6000 px), 5/min".into(),
+            VariantSpec::MedRes => "medres preview, fits 512×768 px, 50/min".into(),
+            VariantSpec::LowRes => "lowres preview, fits 256×384 px, 50/min".into(),
+            VariantSpec::Thumbnail => "thumbnail, fits 128×192 px, 50/min".into(),
+            VariantSpec::Width(w) if w > MAX_DIMENSION => {
+                format!("IIIF {MAX_DIMENSION} px wide (the most served, not {w}), 15 MB/min")
+            }
+            VariantSpec::Width(w) => format!("IIIF {w} px wide, 15 MB/min"),
+            VariantSpec::Full => "largest IIIF image, half the master, 15 MB/min".into(),
         }
     }
 }
@@ -328,12 +333,13 @@ mod tests {
         assert!("width:0".parse::<VariantSpec>().is_err());
         assert!("huge".parse::<VariantSpec>().is_err());
         assert!(VariantSpec::Full.is_full_resolution());
-        assert!(VariantSpec::Width(1200).is_full_resolution());
-        assert!(!VariantSpec::Width(1000).is_full_resolution());
+        assert!(!VariantSpec::Width(1500).is_full_resolution());
         assert_eq!(
-            VariantSpec::HighRes.quota_class(),
-            QuotaClass::HighResPreview
+            VariantSpec::Width(1000).quota_class(),
+            QuotaClass::IiifImage
         );
+        assert_eq!(VariantSpec::HighRes.quota_class(), QuotaClass::Preview);
+        assert!(VariantSpec::Width(2000).description().contains("1500 px"));
     }
 
     #[test]
@@ -379,7 +385,7 @@ mod tests {
                 ("GALLICA_OUTPUT_DIR", "/tmp/out"),
                 ("GALLICA_VARIANT", "width:800"),
                 ("GALLICA_MAX_ISSUES", "3"),
-                ("GALLICA_QUOTAS__TEXTS_PER_MINUTE", "10"),
+                ("GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE", "10"),
             ]),
         )
         .unwrap();
@@ -387,7 +393,9 @@ mod tests {
         assert_eq!(s.output_dir, PathBuf::from("/tmp/out"));
         assert_eq!(s.variant, VariantSpec::Width(800));
         assert_eq!(s.max_issues, Some(3));
-        assert_eq!(s.quotas.unwrap().texts_per_minute, Some(10));
+        let quotas = s.quotas.unwrap();
+        assert_eq!(quotas.document_texts_per_minute, Some(10));
+        assert_eq!(quotas.requests_per_minute, None, "a missing limit is off");
         assert!(s.overwrite, "the file still applies");
 
         let err = Settings::load_with(&path, env(&[("GALLICA_VARIANT", "huge")])).unwrap_err();

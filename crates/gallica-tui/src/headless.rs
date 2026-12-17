@@ -149,7 +149,7 @@ impl Driver {
         }
         if self.app.state.settings.variant.is_full_resolution() && !self.yes {
             eprintln!(
-                "error: full resolution downloads are limited to 5 images per minute by the BnF; \
+                "error: the largest images are limited to 15 MB per minute by the BnF, about 10 pages; \
                  re-run with --yes to confirm the estimate above"
             );
             return EXIT_USAGE;

@@ -40,7 +40,7 @@ pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
                 }
                 if ui.button("BnF API quotas (web)").clicked() {
                     ui.close();
-                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://api.bnf.fr/fr/node/232"));
+                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://api.bnf.fr/fr/conditions-dutilisation-et-quotas-des-api-gallica"));
                 }
                 if ui.button("Gallica conditions of use (web)").clicked() {
                     ui.close();
@@ -317,7 +317,7 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
                 ui.label("Save text");
                 let mut save_text = app.core.state.settings.save_text;
                 if ui
-                    .checkbox(&mut save_text, "also fetch the plain text (5/min)")
+                    .checkbox(&mut save_text, "also fetch the plain text (6/min)")
                     .changed()
                 {
                     app.dispatch(Action::SetSaveText(save_text));
@@ -647,7 +647,7 @@ pub fn dialogs(app: &mut GuiApp, ctx: &egui::Context) {
                 ui.label("Paste a Gallica URL or ARK, check the plan and its cost in Details, adjust the settings, press Start.");
                 ui.label("Downloads go to <output>/<ark> - <title>/<year>/<date> <ark>/f0001.jpg with a metadata.json per issue.");
                 ui.label("Running the same target again resumes: finished issues are skipped without any request.");
-                ui.label("The BnF quotas are enforced by the client; full resolution is limited to 5 images per minute.");
+                ui.label("The BnF quotas are enforced by the client; IIIF images are limited to 15 MB per minute, and to half the master resolution.");
             });
     }
 }

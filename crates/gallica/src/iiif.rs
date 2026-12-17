@@ -1,15 +1,21 @@
-//! The IIIF Image and Presentation APIs of Gallica.
+//! The IIIF Image and Presentation APIs of Gallica, in version 3 of both
+//! standards.
 //!
-//! See <https://api.bnf.fr/fr/api-iiif-de-recuperation-des-images-de-gallica>
-//! and the IIIF Image API 2.x specification.
-//!
-//! Gallica currently serves IIIF Image API 1.1 (`info.json` carries a
-//! `library.stanford.edu/iiif/image-api/1.1` profile), so `native` is the
-//! right quality and `full` the right size; `max`, `square` and mirrored
-//! rotations are 2.1 features that may not be honoured.
+//! See <https://api.bnf.fr/fr/acceder-aux-images-et-aux-manifestes-iiif-de-gallica>.
 //!
 //! Image URLs look like
-//! `https://gallica.bnf.fr/iiif/ark:/12148/<name>/f<view>/<region>/<size>/<rotation>/<quality>.<format>`.
+//! `https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/<name>/f<view>/<region>/<size>/<rotation>/<quality>.<format>`.
+//!
+//! The gateway does not serve master images whole:
+//!
+//! - `max` and any percentage above 50 return the region at half its
+//!   resolution;
+//! - a size given in pixels is cut down to [`MAX_DIMENSION`] on each side;
+//! - a size larger than the region is refused with HTTP 400, as IIIF 3
+//!   requires without the `^` prefix, which Gallica does not accept either.
+//!
+//! So the largest image of a whole page is `full/max`, and a region of up to
+//! [`MAX_DIMENSION`] pixels on each side can be had at master resolution.
 
 use std::fmt;
 use std::path::Path;
@@ -20,10 +26,17 @@ use serde_json::Value;
 use url::Url;
 
 use crate::ark::Ark;
-use crate::client::Client;
+use crate::client::{Client, endpoint};
 use crate::download::{DownloadOptions, DownloadOutcome};
 use crate::error::{Error, Result};
 use crate::quota::QuotaClass;
+
+/// The largest width or height, in pixels, of an image whose size is given
+/// in pixels.
+pub const MAX_DIMENSION: u32 = 1500;
+
+/// The largest scale, in percent, the gateway serves.
+pub const MAX_PERCENT: f32 = 50.0;
 
 /// The region of the image to return.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -77,15 +90,16 @@ impl fmt::Display for Region {
 /// The size of the returned image.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Size {
-    /// The full size of the region (`full`).
-    Full,
-    /// The maximum size the server allows (`max`, IIIF 2.1).
+    /// The largest size the server allows (`max`): half the resolution of
+    /// the region on Gallica.
     Max,
-    /// Scale to this width, keeping the aspect ratio.
+    /// Scale to this width, keeping the aspect ratio. At most
+    /// [`MAX_DIMENSION`], and no more than the width of the region.
     Width(u32),
-    /// Scale to this height, keeping the aspect ratio.
+    /// Scale to this height, keeping the aspect ratio. At most
+    /// [`MAX_DIMENSION`], and no more than the height of the region.
     Height(u32),
-    /// Scale to this percentage.
+    /// Scale to this percentage, at most [`MAX_PERCENT`].
     Percent(f32),
     /// Scale to exactly this size, distorting if needed.
     Exact(u32, u32),
@@ -96,7 +110,6 @@ pub enum Size {
 impl fmt::Display for Size {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Size::Full => f.write_str("full"),
             Size::Max => f.write_str("max"),
             Size::Width(w) => write!(f, "{w},"),
             Size::Height(h) => write!(f, ",{h}"),
@@ -138,9 +151,7 @@ impl fmt::Display for Rotation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Quality {
-    /// The image as stored (Gallica's default, IIIF 1.x/2.0 name).
-    Native,
-    /// The image as stored (IIIF 2.1 name).
+    /// The image as stored.
     Default,
     /// Colour.
     Color,
@@ -153,7 +164,6 @@ pub enum Quality {
 impl fmt::Display for Quality {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Quality::Native => "native",
             Quality::Default => "default",
             Quality::Color => "color",
             Quality::Gray => "gray",
@@ -213,20 +223,21 @@ pub struct ImageRequest {
 }
 
 impl Default for ImageRequest {
-    /// Full image, full size, no rotation, native quality, JPEG.
+    /// Full image, largest size, no rotation, default quality, JPEG.
     fn default() -> Self {
         ImageRequest {
             region: Region::Full,
-            size: Size::Full,
+            size: Size::Max,
             rotation: Rotation::default(),
-            quality: Quality::Native,
+            quality: Quality::Default,
             format: Format::Jpg,
         }
     }
 }
 
 impl ImageRequest {
-    /// Full image at full resolution as JPEG.
+    /// The full image at the largest size the gateway serves (half the
+    /// master resolution), as JPEG.
     pub fn full() -> Self {
         Self::default()
     }
@@ -261,20 +272,17 @@ impl ImageRequest {
         self
     }
 
-    /// The quota class of this request: full size or any dimension above
-    /// 1000 px counts as a full resolution image for the BnF.
+    /// The quota class of this request: the same for every IIIF image.
     pub fn quota_class(&self) -> QuotaClass {
-        let big = |n: u32| n > 1000;
-        let full = match self.size {
-            Size::Full | Size::Max | Size::Percent(_) => true,
-            Size::Width(n) | Size::Height(n) => big(n),
-            Size::Exact(w, h) | Size::Fit(w, h) => big(w) || big(h),
-        };
-        if full {
-            QuotaClass::FullResImage
-        } else {
-            QuotaClass::Default
-        }
+        QuotaClass::IiifImage
+    }
+
+    /// `true` when the size is left to the server (`max` or a percentage)
+    /// rather than bounded in pixels: on a large master, such an image
+    /// weighs megabytes and the transfer volume of the BnF is what limits
+    /// the pace.
+    pub fn is_largest(&self) -> bool {
+        matches!(self.size, Size::Max | Size::Percent(_))
     }
 
     /// The path suffix `region/size/rotation/quality.format`.
@@ -294,17 +302,32 @@ fn fmt_f(v: f32) -> String {
     }
 }
 
-/// The `info.json` of one view (IIIF Image API 2.x).
+/// The `info.json` of one view (IIIF Image API 3; the `@id` of version 2 is
+/// read too).
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[non_exhaustive]
 pub struct ImageInfo {
     /// The image service identifier.
-    #[serde(rename = "@id", default)]
+    #[serde(alias = "@id", default)]
     pub id: String,
     /// Full image width in pixels.
     pub width: u32,
     /// Full image height in pixels.
     pub height: u32,
+    /// Largest width the service declares, if any. Gallica declares the
+    /// width of the master, although it serves less (see the module
+    /// documentation).
+    #[serde(rename = "maxWidth", default)]
+    pub max_width: Option<u32>,
+    /// Largest height the service declares, if any.
+    #[serde(rename = "maxHeight", default)]
+    pub max_height: Option<u32>,
+    /// Largest area the service declares, if any.
+    #[serde(rename = "maxArea", default)]
+    pub max_area: Option<u64>,
+    /// Formats the server would rather serve, if any.
+    #[serde(rename = "preferredFormats", default)]
+    pub preferred_formats: Vec<String>,
     /// Sizes the server pre-computes, if any.
     #[serde(default)]
     pub sizes: Vec<ImageSize>,
@@ -339,7 +362,10 @@ pub struct TileSpec {
     pub scale_factors: Vec<u32>,
 }
 
-/// A IIIF Presentation 2.x manifest, reduced to what a downloader needs.
+/// A IIIF Presentation manifest, reduced to what a downloader needs.
+///
+/// Gallica serves version 3; manifests in version 2, as `gallica.bnf.fr`
+/// used to serve, are read too.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Manifest {
@@ -349,13 +375,15 @@ pub struct Manifest {
     pub label: Option<String>,
     /// Descriptive metadata as `(label, value)` pairs.
     pub metadata: Vec<(String, String)>,
-    /// Attribution / rights statement.
+    /// Short description (`summary`): the title, on Gallica.
+    pub summary: Option<String>,
+    /// Attribution (`requiredStatement`; `attribution` in version 2).
     pub attribution: Option<String>,
-    /// Licence URL.
+    /// Rights statement or licence URL (`rights`; `license` in version 2).
     pub license: Option<String>,
     /// Thumbnail URL.
     pub thumbnail: Option<String>,
-    /// Canvases (views) of the first sequence, in order.
+    /// Canvases (views), in order.
     pub canvases: Vec<Canvas>,
 }
 
@@ -389,14 +417,20 @@ impl Manifest {
         Ok(Self::from_value(&v))
     }
 
-    /// Reads a manifest from a JSON value, tolerating the various shapes
-    /// labels and metadata values take in IIIF 2.x.
+    /// Reads a manifest from a JSON value, in version 3 or 2 of the
+    /// standard, tolerating the various shapes labels and metadata values
+    /// take.
     pub fn from_value(v: &Value) -> Manifest {
         let mut m = Manifest {
-            id: str_at(v, "@id").unwrap_or_default(),
+            id: id_of(v).unwrap_or_default(),
             label: label_text(v.get("label")),
-            attribution: label_text(v.get("attribution")),
-            license: str_at(v, "license"),
+            summary: label_text(v.get("summary").or_else(|| v.get("description"))),
+            attribution: label_text(
+                v.get("requiredStatement")
+                    .and_then(|r| r.get("value"))
+                    .or_else(|| v.get("attribution")),
+            ),
+            license: str_at(v, "rights").or_else(|| str_at(v, "license")),
             thumbnail: v.get("thumbnail").and_then(id_or_str),
             ..Default::default()
         };
@@ -409,23 +443,21 @@ impl Manifest {
                 }
             }
         }
+        // Version 3 lists the canvases in `items`, version 2 in the first
+        // sequence.
         let canvases = v
-            .get("sequences")
-            .and_then(|s| s.as_array())
-            .and_then(|s| s.first())
-            .and_then(|s| s.get("canvases"))
-            .or_else(|| v.get("items"))
+            .get("items")
+            .or_else(|| {
+                v.get("sequences")
+                    .and_then(|s| s.as_array())
+                    .and_then(|s| s.first())
+                    .and_then(|s| s.get("canvases"))
+            })
             .and_then(|c| c.as_array());
         if let Some(canvases) = canvases {
             for (i, c) in canvases.iter().enumerate() {
-                let id = str_at(c, "@id")
-                    .or_else(|| str_at(c, "id"))
-                    .unwrap_or_default();
-                let image = c
-                    .get("images")
-                    .and_then(|im| im.as_array())
-                    .and_then(|im| im.first())
-                    .and_then(|im| im.get("resource"));
+                let id = id_of(c).unwrap_or_default();
+                let image = painted_image(c);
                 m.canvases.push(Canvas {
                     view: view_from_id(&id).unwrap_or(i as u32 + 1),
                     id,
@@ -433,13 +465,30 @@ impl Manifest {
                     width: c.get("width").and_then(Value::as_u64).map(|w| w as u32),
                     height: c.get("height").and_then(Value::as_u64).map(|h| h as u32),
                     service_id: image.and_then(|r| r.get("service")).and_then(id_or_str),
-                    image_url: image.and_then(|r| str_at(r, "@id")),
+                    image_url: image.and_then(id_of),
                     thumbnail: c.get("thumbnail").and_then(id_or_str),
                 });
             }
         }
         m
     }
+}
+
+/// The image painted on a canvas: the body of the first annotation of the
+/// first page in version 3, the resource of the first image in version 2.
+fn painted_image(canvas: &Value) -> Option<&Value> {
+    first_of(canvas, "items")
+        .and_then(|page| first_of(page, "items"))
+        .and_then(|annotation| annotation.get("body"))
+        .or_else(|| first_of(canvas, "images").and_then(|image| image.get("resource")))
+}
+
+fn first_of<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    v.get(key)?.as_array()?.first()
+}
+
+fn id_of(v: &Value) -> Option<String> {
+    str_at(v, "id").or_else(|| str_at(v, "@id"))
 }
 
 fn str_at(v: &Value, key: &str) -> Option<String> {
@@ -449,7 +498,7 @@ fn str_at(v: &Value, key: &str) -> Option<String> {
 fn id_or_str(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
-        Value::Object(_) => str_at(v, "@id").or_else(|| str_at(v, "id")),
+        Value::Object(_) => id_of(v),
         Value::Array(a) => a.first().and_then(id_or_str),
         _ => None,
     }
@@ -467,15 +516,21 @@ fn label_text(v: Option<&Value>) -> Option<String> {
             if let Some(s) = o.get("@value") {
                 return label_text(Some(s));
             }
-            // IIIF 3 style language map: { "fr": ["..."] }
-            o.values().find_map(|x| label_text(Some(x)))
+            // Version 3 language map: { "fr": ["..."], "en": ["..."] }.
+            // Gallica writes everything in French and only some of it in
+            // English, so French comes first.
+            ["fr", "none"]
+                .iter()
+                .filter_map(|lang| o.get(*lang))
+                .chain(o.values())
+                .find_map(|x| label_text(Some(x)))
         }
         _ => None,
     }
 }
 
 fn view_from_id(id: &str) -> Option<u32> {
-    // .../ark:/12148/bpt6k.../f12 or .../f12/canvas
+    // .../ark:/12148/bpt6k.../f12/canvas (version 3) or .../canvas/f12 (version 2)
     id.split('/')
         .filter_map(|seg| seg.strip_prefix('f'))
         .rfind(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
@@ -483,34 +538,51 @@ fn view_from_id(id: &str) -> Option<u32> {
 }
 
 impl Client {
-    /// The IIIF image service base URL for one view: `iiif/ark:/12148/<name>/f<view>`.
+    /// The IIIF image service base URL for one view:
+    /// `image/iiif/gallica/1.0.0/image/v3/ark:/12148/<name>/f<view>`.
     pub fn iiif_service_url(&self, ark: &Ark, view: u32) -> Result<Url> {
-        self.url(&format!("iiif/{}/f{view}", ark.id()))
+        self.url(&format!("{}/{}/f{view}", endpoint::IIIF_IMAGE, ark.id()))
     }
 
     /// The URL of an IIIF image.
     pub fn iiif_image_url(&self, ark: &Ark, view: u32, request: &ImageRequest) -> Result<Url> {
-        self.url(&format!("iiif/{}/f{view}/{}", ark.id(), request.path()))
+        self.url(&format!(
+            "{}/{}/f{view}/{}",
+            endpoint::IIIF_IMAGE,
+            ark.id(),
+            request.path()
+        ))
     }
 
     /// The URL of the `info.json` of one view.
     pub fn iiif_info_url(&self, ark: &Ark, view: u32) -> Result<Url> {
-        self.url(&format!("iiif/{}/f{view}/info.json", ark.id()))
+        self.url(&format!(
+            "{}/{}/f{view}/info.json",
+            endpoint::IIIF_IMAGE,
+            ark.id()
+        ))
     }
 
     /// The URL of the presentation manifest of a document.
     pub fn iiif_manifest_url(&self, ark: &Ark) -> Result<Url> {
-        self.url(&format!("iiif/{}/manifest.json", ark.id()))
+        self.url(&format!(
+            "{}/{}/manifest.json",
+            endpoint::IIIF_PRESENTATION,
+            ark.id()
+        ))
     }
 
     /// Fetches the `info.json` of one view.
     pub async fn iiif_info(&self, ark: &Ark, view: u32) -> Result<ImageInfo> {
-        self.get_json(self.iiif_info_url(ark, view)?).await
+        self.get_json_classed(self.iiif_info_url(ark, view)?, QuotaClass::IiifInfo)
+            .await
     }
 
     /// Fetches the presentation manifest of a document.
     pub async fn iiif_manifest(&self, ark: &Ark) -> Result<Manifest> {
-        let v: Value = self.get_json(self.iiif_manifest_url(ark)?).await?;
+        let v: Value = self
+            .get_json_classed(self.iiif_manifest_url(ark)?, QuotaClass::Manifest)
+            .await?;
         Ok(Manifest::from_value(&v))
     }
 
@@ -518,9 +590,10 @@ impl Client {
     pub async fn iiif_image(&self, ark: &Ark, view: u32, request: &ImageRequest) -> Result<Bytes> {
         let url = self.iiif_image_url(ark, view, request)?;
         let _permit = self.download_permit().await;
-        let resp = self.get_classed(url.clone(), request.quota_class()).await?;
+        let class = request.quota_class();
+        let resp = self.get_classed(url.clone(), class).await?;
         check_image_content_type(&resp, &url)?;
-        self.read_body(resp).await
+        self.read_body(resp, class).await
     }
 
     /// Downloads an IIIF image to a file. See [`Client::download`] for the
@@ -562,36 +635,18 @@ mod tests {
     #[test]
     fn quota_classes() {
         use crate::quota::QuotaClass;
-        assert_eq!(ImageRequest::full().quota_class(), QuotaClass::FullResImage);
-        assert_eq!(
-            ImageRequest::full().size(Size::Max).quota_class(),
-            QuotaClass::FullResImage
-        );
-        assert_eq!(
-            ImageRequest::full().size(Size::Width(1001)).quota_class(),
-            QuotaClass::FullResImage
-        );
-        assert_eq!(
-            ImageRequest::full().size(Size::Width(1000)).quota_class(),
-            QuotaClass::Default
-        );
-        assert_eq!(
-            ImageRequest::full()
-                .size(Size::Fit(800, 1200))
-                .quota_class(),
-            QuotaClass::FullResImage
-        );
-        assert_eq!(
-            ImageRequest::full()
-                .size(Size::Exact(600, 900))
-                .quota_class(),
-            QuotaClass::Default
-        );
+        assert_eq!(ImageRequest::full().quota_class(), QuotaClass::IiifImage);
+        assert!(ImageRequest::full().is_largest());
+        assert!(ImageRequest::full().size(Size::Percent(25.0)).is_largest());
+        let small = ImageRequest::full().size(Size::Width(1000));
+        assert_eq!(small.quota_class(), QuotaClass::IiifImage);
+        assert!(!small.is_largest());
+        assert!(!ImageRequest::full().size(Size::Fit(800, 1200)).is_largest());
     }
 
     #[test]
     fn request_paths() {
-        assert_eq!(ImageRequest::full().path(), "full/full/0/native.jpg");
+        assert_eq!(ImageRequest::full().path(), "full/max/0/default.jpg");
         let r = ImageRequest::full()
             .region(Region::Pixels {
                 x: 0,
@@ -625,24 +680,93 @@ mod tests {
     fn urls() {
         let c = Client::new();
         let ark = Ark::parse("btv1b90017179").unwrap();
+        let image =
+            "https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/btv1b90017179";
         assert_eq!(
             c.iiif_image_url(&ark, 15, &ImageRequest::full())
                 .unwrap()
                 .as_str(),
-            "https://gallica.bnf.fr/iiif/ark:/12148/btv1b90017179/f15/full/full/0/native.jpg"
+            format!("{image}/f15/full/max/0/default.jpg")
         );
         assert_eq!(
-            c.iiif_manifest_url(&ark).unwrap().as_str(),
-            "https://gallica.bnf.fr/iiif/ark:/12148/btv1b90017179/manifest.json"
+            c.iiif_service_url(&ark, 15).unwrap().as_str(),
+            format!("{image}/f15")
         );
         assert_eq!(
             c.iiif_info_url(&ark, 1).unwrap().as_str(),
-            "https://gallica.bnf.fr/iiif/ark:/12148/btv1b90017179/f1/info.json"
+            format!("{image}/f1/info.json")
+        );
+        assert_eq!(
+            c.iiif_manifest_url(&ark).unwrap().as_str(),
+            "https://openapi.bnf.fr/presentation/iiif/gallica/1.0.0/presentation/v3/ark:/12148/btv1b90017179/manifest.json"
         );
     }
 
     #[test]
-    fn manifest_parsing() {
+    fn manifest_v3_parsing() {
+        let p = "https://openapi.bnf.fr/presentation/iiif/gallica/1.0.0/presentation/v3/ark:/12148/bpt6k961263c";
+        let i = "https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k961263c";
+        let json = format!(
+            r#"{{
+          "@context": "http://iiif.io/api/presentation/3/context.json",
+          "id": "{p}/manifest.json",
+          "type": "Manifest",
+          "label": {{"fr": ["BnF, JO-55958"]}},
+          "summary": {{"fr": ["Les Belles images"]}},
+          "rights": "http://rightsstatements.org/vocab/NoC-NC/1.0/",
+          "requiredStatement": {{
+            "label": {{"en": ["Attribution"], "fr": ["Source"]}},
+            "value": {{"fr": ["Bibliothèque nationale de France"]}}
+          }},
+          "thumbnail": [{{"id": "{i}/f1/full/,120/0/default.webp", "type": "Image"}}],
+          "metadata": [
+            {{"label": {{"fr": ["Langue"], "en": ["Language"]}}, "value": {{"fr": ["Français"], "en": ["French"]}}}}
+          ],
+          "items": [
+            {{"id": "{p}/f1/canvas", "type": "Canvas", "label": {{"fr": ["NP"]}}, "height": 6576, "width": 4888,
+              "items": [{{"type": "AnnotationPage", "items": [{{"type": "Annotation", "motivation": "painting",
+                "body": {{"id": "{i}/f1/full/max/0/default.webp", "type": "Image",
+                          "service": [{{"id": "{i}/f1", "type": "ImageService3", "profile": "level2"}}]}},
+                "target": "{p}/f1/canvas"}}]}}]}},
+            {{"id": "{p}/f2/canvas", "type": "Canvas", "label": {{"fr": ["2"]}}}}
+          ]
+        }}"#
+        );
+        let m = Manifest::from_json(&json).unwrap();
+        assert_eq!(m.id, format!("{p}/manifest.json"));
+        assert_eq!(m.label.as_deref(), Some("BnF, JO-55958"));
+        assert_eq!(m.summary.as_deref(), Some("Les Belles images"));
+        assert_eq!(
+            m.attribution.as_deref(),
+            Some("Bibliothèque nationale de France")
+        );
+        assert_eq!(
+            m.license.as_deref(),
+            Some("http://rightsstatements.org/vocab/NoC-NC/1.0/")
+        );
+        assert_eq!(m.metadata, vec![("Langue".into(), "Français".into())]);
+        assert_eq!(
+            m.thumbnail.as_deref(),
+            Some(format!("{i}/f1/full/,120/0/default.webp").as_str())
+        );
+        assert_eq!(m.canvases.len(), 2);
+        assert_eq!(m.canvases[0].view, 1);
+        assert_eq!(m.canvases[0].label.as_deref(), Some("NP"));
+        assert_eq!(m.canvases[0].width, Some(4888));
+        assert_eq!(
+            m.canvases[0].service_id.as_deref(),
+            Some(format!("{i}/f1").as_str())
+        );
+        assert_eq!(
+            m.canvases[0].image_url.as_deref(),
+            Some(format!("{i}/f1/full/max/0/default.webp").as_str())
+        );
+        assert_eq!(m.canvases[1].view, 2);
+        assert_eq!(m.canvases[1].service_id, None);
+    }
+
+    #[test]
+    fn manifest_v2_parsing() {
         let json = r#"{
           "@context": "http://iiif.io/api/presentation/2.0/context.json",
           "@id": "https://gallica.bnf.fr/iiif/ark:/12148/btv1b550076223/manifest.json",

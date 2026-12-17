@@ -1,15 +1,16 @@
 //! The Gallica search API (SRU 1.2 with CQL queries).
 //!
-//! See <https://api.bnf.fr/fr/api-gallica-de-recherche>.
+//! See <https://api.bnf.fr/fr/rechercher-des-documents-dans-gallica>.
 
 use std::fmt;
 
 use url::Url;
 
 use crate::ark::Ark;
-use crate::client::Client;
+use crate::client::{Client, endpoint};
 use crate::dc::DublinCore;
 use crate::error::{Error, Result};
+use crate::quota::QuotaClass;
 use crate::xml::Element;
 
 /// Maximum number of records the server returns per call.
@@ -130,7 +131,7 @@ impl SearchRecord {
 impl Client {
     /// Builds the URL of a search request.
     pub fn search_url(&self, query: &SearchQuery) -> Result<Url> {
-        let mut url = self.url("SRU")?;
+        let mut url = self.url(endpoint::SRU)?;
         {
             let mut q = url.query_pairs_mut();
             q.append_pair("operation", "searchRetrieve");
@@ -148,7 +149,9 @@ impl Client {
     /// Runs one search request and returns one page of results.
     pub async fn search(&self, query: impl Into<SearchQuery>) -> Result<SearchResults> {
         let query = query.into();
-        let xml = self.get_text(self.search_url(&query)?).await?;
+        let xml = self
+            .get_text_classed(self.search_url(&query)?, QuotaClass::Search)
+            .await?;
         parse_search_results(&xml)
     }
 

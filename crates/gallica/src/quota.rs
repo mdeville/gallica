@@ -1,10 +1,12 @@
 //! Usage quotas published by the BnF for the Gallica APIs.
 //!
-//! While its API manager is being deployed, the BnF enforces per-minute
-//! limits on the heavier endpoints and a download bandwidth cap, answering
-//! HTTP 429 beyond them (see <https://api.bnf.fr/fr/node/232>). The client
-//! applies these limits itself so that a well-behaved bulk download never
-//! trips them.
+//! The API gateway (`openapi.bnf.fr`) enforces per-minute limits per client
+//! address: a ceiling shared by every Gallica API, a limit of its own on
+//! several operations, and a transfer volume on the IIIF Image API. It
+//! answers HTTP 429 beyond them (see
+//! <https://api.bnf.fr/fr/conditions-dutilisation-et-quotas-des-api-gallica>).
+//! The client applies these limits itself so that a well-behaved bulk
+//! download never trips them.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -21,86 +23,173 @@ pub type QuotaWaitHook = Arc<dyn Fn(QuotaClass, Duration) + Send + Sync>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub enum QuotaClass {
-    /// Metadata and small answers: SRU, Document services, IIIF `info.json`
-    /// and manifests, small IIIF images. Only the global request interval
-    /// applies.
+    /// Operations without a limit of their own: `Issues`, `OAIRecord`,
+    /// `Pagination`, `Toc`, `ContentSearch`. Only the shared ceiling applies.
     Default,
-    /// IIIF images at full size, or wider/taller than 1000 px.
-    FullResImage,
-    /// Pre-computed `highres` preview images.
-    HighResPreview,
-    /// PDF exports.
+    /// SRU searches.
+    Search,
+    /// Pre-computed preview images (`thumbnail` to `highres`).
+    Preview,
+    /// Plain text (`texteBrut`) of a whole document.
+    DocumentText,
+    /// Plain text (`texteBrut`) of one view or a range of views.
+    ViewText,
+    /// ALTO OCR of one view.
+    Alto,
+    /// IIIF Presentation manifests.
+    Manifest,
+    /// IIIF Image `info.json`.
+    IiifInfo,
+    /// IIIF Image requests, also counted against the transfer volume.
+    IiifImage,
+    /// PDF exports, still served by `gallica.bnf.fr` outside the gateway.
     Pdf,
-    /// Plain text (`texteBrut`) exports.
-    Text,
 }
 
-/// Per-minute request limits and bandwidth cap.
+impl QuotaClass {
+    /// Every class, for menus and tables.
+    pub const ALL: [QuotaClass; 10] = [
+        QuotaClass::Default,
+        QuotaClass::Search,
+        QuotaClass::Preview,
+        QuotaClass::DocumentText,
+        QuotaClass::ViewText,
+        QuotaClass::Alto,
+        QuotaClass::Manifest,
+        QuotaClass::IiifInfo,
+        QuotaClass::IiifImage,
+        QuotaClass::Pdf,
+    ];
+
+    /// `true` for requests made to `gallica.bnf.fr` rather than the gateway,
+    /// which do not count against the shared ceiling.
+    pub fn is_legacy(self) -> bool {
+        self == QuotaClass::Pdf
+    }
+}
+
+/// Per-minute request limits and transfer volume.
 ///
 /// The defaults are the figures published by the BnF. Use
 /// [`Quotas::unlimited`] to disable them (for a mock server, or if the BnF
-/// grants you a higher quota).
+/// grants you a higher quota). A missing limit means "unlimited".
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Quotas {
-    /// IIIF images in `full/full` mode or larger than 1000 px (BnF: 5).
-    pub full_res_images_per_minute: Option<u32>,
-    /// `highres` preview images (BnF: 50).
-    pub highres_previews_per_minute: Option<u32>,
-    /// PDF exports (BnF: 4).
+    /// Ceiling shared by every request to the gateway (BnF: 150).
+    pub requests_per_minute: Option<u32>,
+    /// SRU searches (BnF: 10).
+    pub searches_per_minute: Option<u32>,
+    /// Pre-computed preview images (BnF: 50).
+    pub previews_per_minute: Option<u32>,
+    /// `texteBrut` exports of whole documents (BnF: 6).
+    pub document_texts_per_minute: Option<u32>,
+    /// `texteBrut` exports of single views (BnF: 20).
+    pub view_texts_per_minute: Option<u32>,
+    /// ALTO OCR files (BnF: 6).
+    pub altos_per_minute: Option<u32>,
+    /// IIIF Presentation manifests (BnF: 5).
+    pub manifests_per_minute: Option<u32>,
+    /// IIIF Image `info.json` (BnF: 100).
+    pub iiif_infos_per_minute: Option<u32>,
+    /// IIIF Image requests (BnF: 100).
+    pub iiif_images_per_minute: Option<u32>,
+    /// Bytes transferred by the IIIF Image API per minute (BnF: 15 MB).
+    pub iiif_bytes_per_minute: Option<u64>,
+    /// PDF exports from `gallica.bnf.fr` (4, the last figure the BnF
+    /// published for them).
     pub pdfs_per_minute: Option<u32>,
-    /// `texteBrut` exports (BnF: 5).
-    pub texts_per_minute: Option<u32>,
-    /// Download bandwidth in bytes per second (BnF: 832 KB/s).
-    pub bandwidth_bytes_per_second: Option<u64>,
 }
 
 impl Quotas {
     /// The limits published by the BnF.
     pub fn bnf() -> Self {
         Quotas {
-            full_res_images_per_minute: Some(5),
-            highres_previews_per_minute: Some(50),
+            requests_per_minute: Some(150),
+            searches_per_minute: Some(10),
+            previews_per_minute: Some(50),
+            document_texts_per_minute: Some(6),
+            view_texts_per_minute: Some(20),
+            altos_per_minute: Some(6),
+            manifests_per_minute: Some(5),
+            iiif_infos_per_minute: Some(100),
+            iiif_images_per_minute: Some(100),
+            iiif_bytes_per_minute: Some(15_000_000),
             pdfs_per_minute: Some(4),
-            texts_per_minute: Some(5),
-            bandwidth_bytes_per_second: Some(832 * 1024),
         }
     }
 
     /// No limits at all.
     pub fn unlimited() -> Self {
         Quotas {
-            full_res_images_per_minute: None,
-            highres_previews_per_minute: None,
+            requests_per_minute: None,
+            searches_per_minute: None,
+            previews_per_minute: None,
+            document_texts_per_minute: None,
+            view_texts_per_minute: None,
+            altos_per_minute: None,
+            manifests_per_minute: None,
+            iiif_infos_per_minute: None,
+            iiif_images_per_minute: None,
+            iiif_bytes_per_minute: None,
             pdfs_per_minute: None,
-            texts_per_minute: None,
-            bandwidth_bytes_per_second: None,
         }
     }
 }
 
 impl Quotas {
-    /// The per-minute limit that applies to a class, if any.
+    /// The per-minute limit of a class itself, if any. The shared ceiling
+    /// ([`Quotas::requests_per_minute`]) comes on top of it.
     pub fn per_minute(&self, class: QuotaClass) -> Option<u32> {
         match class {
             QuotaClass::Default => None,
-            QuotaClass::FullResImage => self.full_res_images_per_minute,
-            QuotaClass::HighResPreview => self.highres_previews_per_minute,
+            QuotaClass::Search => self.searches_per_minute,
+            QuotaClass::Preview => self.previews_per_minute,
+            QuotaClass::DocumentText => self.document_texts_per_minute,
+            QuotaClass::ViewText => self.view_texts_per_minute,
+            QuotaClass::Alto => self.altos_per_minute,
+            QuotaClass::Manifest => self.manifests_per_minute,
+            QuotaClass::IiifInfo => self.iiif_infos_per_minute,
+            QuotaClass::IiifImage => self.iiif_images_per_minute,
             QuotaClass::Pdf => self.pdfs_per_minute,
-            QuotaClass::Text => self.texts_per_minute,
         }
     }
 
-    /// The least time `count` requests of a class can take under the
-    /// per-minute limit, ignoring transfer time. `None` when unlimited.
+    /// The least time `count` requests of a class can take under the limit
+    /// of that class, ignoring transfer time. `None` when unlimited.
     pub fn minimum_duration(&self, class: QuotaClass, count: u64) -> Option<Duration> {
-        let limit = self.per_minute(class)?.max(1) as u64;
-        if count <= limit {
+        windows(self.per_minute(class)?, count)
+    }
+
+    /// The least time `count` requests of any kind can take under the shared
+    /// ceiling. `None` when unlimited.
+    pub fn minimum_duration_overall(&self, count: u64) -> Option<Duration> {
+        windows(self.requests_per_minute?, count)
+    }
+
+    /// The least time it takes to transfer `bytes` with requests of a class.
+    /// `None` when the class has no transfer volume (only IIIF images do).
+    pub fn minimum_transfer_duration(&self, class: QuotaClass, bytes: u64) -> Option<Duration> {
+        if class != QuotaClass::IiifImage {
+            return None;
+        }
+        let per_minute = self.iiif_bytes_per_minute?.max(1);
+        if bytes <= per_minute {
             return Some(Duration::ZERO);
         }
-        // Each full window of `limit` requests after the first costs one minute.
-        let windows = count.div_ceil(limit) - 1;
-        Some(Duration::from_secs(60 * windows))
+        Some(Duration::from_secs_f64(
+            (bytes - per_minute) as f64 * 60.0 / per_minute as f64,
+        ))
     }
+}
+
+fn windows(limit: u32, count: u64) -> Option<Duration> {
+    let limit = limit.max(1) as u64;
+    if count <= limit {
+        return Some(Duration::ZERO);
+    }
+    // Each full window of `limit` requests after the first costs one minute.
+    let windows = count.div_ceil(limit) - 1;
+    Some(Duration::from_secs(60 * windows))
 }
 
 impl Default for Quotas {
@@ -190,11 +279,9 @@ impl BandwidthLimiter {
 
 /// The limiters built from a [`Quotas`].
 pub(crate) struct QuotaSet {
-    full_res: Option<RateLimiter>,
-    highres: Option<RateLimiter>,
-    pdf: Option<RateLimiter>,
-    text: Option<RateLimiter>,
-    bandwidth: Option<BandwidthLimiter>,
+    overall: Option<RateLimiter>,
+    classes: Vec<(QuotaClass, RateLimiter)>,
+    iiif_bandwidth: Option<BandwidthLimiter>,
     hook: Option<QuotaWaitHook>,
 }
 
@@ -202,29 +289,34 @@ impl QuotaSet {
     pub(crate) fn new(q: &Quotas, hook: Option<QuotaWaitHook>) -> Self {
         QuotaSet {
             hook,
-            full_res: q.full_res_images_per_minute.map(RateLimiter::new),
-            highres: q.highres_previews_per_minute.map(RateLimiter::new),
-            pdf: q.pdfs_per_minute.map(RateLimiter::new),
-            text: q.texts_per_minute.map(RateLimiter::new),
-            bandwidth: q.bandwidth_bytes_per_second.map(BandwidthLimiter::new),
+            overall: q.requests_per_minute.map(RateLimiter::new),
+            classes: QuotaClass::ALL
+                .into_iter()
+                .filter_map(|c| Some((c, RateLimiter::new(q.per_minute(c)?))))
+                .collect(),
+            iiif_bandwidth: q
+                .iiif_bytes_per_minute
+                .map(|b| BandwidthLimiter::new(b / 60)),
         }
     }
 
     pub(crate) async fn acquire(&self, class: QuotaClass) {
-        let limiter = match class {
-            QuotaClass::Default => None,
-            QuotaClass::FullResImage => self.full_res.as_ref(),
-            QuotaClass::HighResPreview => self.highres.as_ref(),
-            QuotaClass::Pdf => self.pdf.as_ref(),
-            QuotaClass::Text => self.text.as_ref(),
-        };
-        if let Some(l) = limiter {
+        if let Some((_, l)) = self.classes.iter().find(|(c, _)| *c == class) {
+            l.acquire(class, self.hook.as_ref()).await;
+        }
+        if !class.is_legacy()
+            && let Some(l) = &self.overall
+        {
             l.acquire(class, self.hook.as_ref()).await;
         }
     }
 
-    pub(crate) fn bandwidth(&self) -> Option<&BandwidthLimiter> {
-        self.bandwidth.as_ref()
+    /// The transfer limiter that applies to the bodies of a class, if any.
+    pub(crate) fn bandwidth(&self, class: QuotaClass) -> Option<&BandwidthLimiter> {
+        match class {
+            QuotaClass::IiifImage => self.iiif_bandwidth.as_ref(),
+            _ => None,
+        }
     }
 }
 
@@ -237,30 +329,67 @@ mod tests {
         let q = Quotas::bnf();
         assert_eq!(q.minimum_duration(QuotaClass::Default, 10_000), None);
         assert_eq!(
-            q.minimum_duration(QuotaClass::FullResImage, 5),
+            q.minimum_duration(QuotaClass::Manifest, 5),
             Some(Duration::ZERO)
         );
         assert_eq!(
-            q.minimum_duration(QuotaClass::FullResImage, 6),
+            q.minimum_duration(QuotaClass::Manifest, 6),
             Some(Duration::from_secs(60))
         );
         assert_eq!(
-            q.minimum_duration(QuotaClass::FullResImage, 10),
+            q.minimum_duration(QuotaClass::Manifest, 10),
             Some(Duration::from_secs(60))
         );
         assert_eq!(
-            q.minimum_duration(QuotaClass::FullResImage, 11),
+            q.minimum_duration(QuotaClass::Manifest, 11),
             Some(Duration::from_secs(120))
         );
-        // 1186 issues x 8 pages at full resolution: about a day and a half.
+        assert_eq!(
+            q.minimum_duration_overall(151),
+            Some(Duration::from_secs(60))
+        );
+        // 1186 issues x 8 pages of 1.5 MB through IIIF: about 16 hours.
+        let pages = 1186 * 8;
+        assert_eq!(
+            q.minimum_duration(QuotaClass::IiifImage, pages),
+            Some(Duration::from_secs(60 * 94))
+        );
         let d = q
-            .minimum_duration(QuotaClass::FullResImage, 1186 * 8)
+            .minimum_transfer_duration(QuotaClass::IiifImage, pages * 1_500_000)
             .unwrap();
-        assert!(d > Duration::from_secs(30 * 3600));
+        assert!(d > Duration::from_secs(15 * 3600) && d < Duration::from_secs(16 * 3600));
+        assert_eq!(
+            q.minimum_transfer_duration(QuotaClass::Preview, u64::MAX),
+            None
+        );
         assert_eq!(
             Quotas::unlimited().minimum_duration(QuotaClass::Pdf, 100),
             None
         );
+        assert_eq!(Quotas::unlimited().minimum_duration_overall(100_000), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn classes_share_the_overall_ceiling() {
+        let set = QuotaSet::new(
+            &Quotas {
+                requests_per_minute: Some(3),
+                searches_per_minute: Some(2),
+                pdfs_per_minute: Some(1),
+                ..Quotas::unlimited()
+            },
+            None,
+        );
+        let start = Instant::now();
+        set.acquire(QuotaClass::Search).await;
+        set.acquire(QuotaClass::Default).await;
+        // Requests to the old host are outside the ceiling.
+        set.acquire(QuotaClass::Pdf).await;
+        set.acquire(QuotaClass::Preview).await;
+        assert_eq!(Instant::now(), start);
+        set.acquire(QuotaClass::Default).await;
+        assert!(Instant::now() - start >= WINDOW);
+        assert!(set.bandwidth(QuotaClass::IiifImage).is_none());
     }
 
     #[tokio::test(start_paused = true)]

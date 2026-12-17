@@ -333,13 +333,14 @@ impl From<std::io::Error> for ItemError {
     }
 }
 
-/// Recognises the Cloudflare challenge and other hard refusals.
+/// Recognises the hard refusals: the gateway denying access, or the bot
+/// challenge of `gallica.bnf.fr` on the addresses that remain there.
 pub fn blocked_message(e: &SdkError) -> Option<String> {
     let status = e.status()?;
     if status == 403 {
         Some(
-            "Gallica refused the request (HTTP 403). This is the bot challenge in front of gallica.bnf.fr; \
-             automated clients are currently blocked. Nothing more can be downloaded until the BnF allows it."
+            "The BnF refused the request (HTTP 403): access is denied to this client, which is not a quota \
+             (those answer 429 and are waited out). Nothing more can be downloaded until the BnF allows it."
                 .into(),
         )
     } else {
@@ -491,10 +492,16 @@ async fn process_item(
             pagination: pagination.clone(),
         },
     )?;
-    let views: Vec<u32> = if pagination.pages.is_empty() {
-        (1..=pagination.view_count()).collect()
+    // Each view with the width of its master image, when the page list has
+    // it: Gallica refuses a width above it.
+    let views: Vec<(u32, Option<u32>)> = if pagination.pages.is_empty() {
+        (1..=pagination.view_count()).map(|v| (v, None)).collect()
     } else {
-        pagination.pages.iter().map(|p| p.order).collect()
+        pagination
+            .pages
+            .iter()
+            .map(|p| (p.order, p.width))
+            .collect()
     };
     let _ = ctx.tx.send(Event::ItemViews {
         item: item.id,
@@ -512,7 +519,8 @@ async fn process_item(
     let mut failures = 0u32;
     let mut blocked = None;
     let mut stream = futures::stream::iter(views)
-        .map(|view| {
+        .map(|(view, master_width)| {
+            let variant = variant.for_master_width(master_width);
             let (client, ark, dir, options, cancel, pause) = (
                 client.clone(),
                 ark.clone(),

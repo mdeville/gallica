@@ -1,6 +1,7 @@
-//! Parser checks against answers saved from the live service on 2026-10-26
-//! (periodical "Les Belles images", ark:/12148/cb327110547, and its issue
-//! bpt6k961287k). These complement the documentation-based fixtures.
+//! Parser checks against answers saved from `gallica.bnf.fr` on 2026-10-26,
+//! before the services moved to the API gateway (see `gateway_answers.rs`):
+//! periodical "Les Belles images", ark:/12148/cb327110547, and its issue
+//! bpt6k961287k. These complement the documentation-based fixtures.
 
 use gallica::document::{self, TocFormat};
 use gallica::iiif::{ImageInfo, Manifest};

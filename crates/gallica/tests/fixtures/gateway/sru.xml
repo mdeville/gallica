@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<srw:searchRetrieveResponse xmlns:ns6="http://gallica.bnf.fr/namespaces/gallica/" xmlns:diag="http://www.loc.gov/zing/srw/diagnostic/" xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/" xmlns:srw="http://www.loc.gov/zing/srw/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <srw:version>1.2</srw:version>
+    <srw:echoedSearchRetrieveRequest>
+        <srw:query>dc.title all "figaro"</srw:query>
+        <srw:version>1.2</srw:version>
+    </srw:echoedSearchRetrieveRequest>
+    <srw:numberOfRecords>567</srw:numberOfRecords>
+    <srw:extraResponseData>
+        <numberOfRecordsDecollapser>43025</numberOfRecordsDecollapser>
+    </srw:extraResponseData>
+    <srw:records>
+        <srw:record>
+            <srw:recordSchema>http://www.openarchives.org/OAI/2.0/OAIdc.xsd</srw:recordSchema>
+            <srw:recordPacking>xml</srw:recordPacking>
+            <srw:recordData>
+                <oai_dc:dc>
+                    <dc:contributor>Lacaze, Alfred de. Directeur de publication</dc:contributor>
+                    <dc:date>1838-1839</dc:date>
+                    <dc:description>Périodicité : Deux fois par semaine (dimanche et jeudi)</dc:description>
+                    <dc:description>Etat de collection : 1838-1839</dc:description>
+                    <dc:format>Nombre total de vues : 68</dc:format>
+                    <dc:identifier>https://gallica.bnf.fr/ark:/12148/cb34447474s/date</dc:identifier>
+                    <dc:identifier>NUMP-12628</dc:identifier>
+                    <dc:identifier>ISSN 12411094</dc:identifier>
+                    <dc:language>fre</dc:language>
+                    <dc:publisher>[s.n.] (Paris)</dc:publisher>
+                    <dc:relation>Notice du catalogue : http://catalogue.bnf.fr/ark:/12148/cb34447474s</dc:relation>
+                    <dc:relation>A pour reproduction : Figaro (Paris. 1838. Reproduction numérique) = ISSN 2420-4161 (https://gallica.bnf.fr/ark:/12148/cb34447474s/date)</dc:relation>
+                    <dc:relation>A pour reproduction : Figaro (Paris. 1838. Reproduction numérique) = ISSN 2420-4161 (https://www.retronews.fr/ark:/12148/cb34447474s/notice)</dc:relation>
+                    <dc:source>Bibliothèque nationale de France</dc:source>
+                    <dc:title>Figaro (Paris. 1838)</dc:title>
+                    <dc:title>Figaro</dc:title>
+                    <dc:type>text</dc:type>
+                    <dc:type>texte</dc:type>
+                    <dc:type>publication en série imprimée</dc:type>
+                    <dc:type>printed serial</dc:type>
+                </oai_dc:dc>
+            </srw:recordData>
+            <srw:recordIdentifier>ark</srw:recordIdentifier>
+            <srw:recordPosition>0</srw:recordPosition>
+            <srw:extraRecordData>
+                <epubFile></epubFile>
+                <firstIndexationDate>2007/10/15</firstIndexationDate>
+                <highres>https://gallica.bnf.fr/ark:/12148/bpt6k269136x.highres</highres>
+                <infoSupModifiable></infoSupModifiable>
+                <link>https://gallica.bnf.fr/ark:/12148/cb34447474s/date</link>
+                <lowres>https://gallica.bnf.fr/ark:/12148/bpt6k269136x.lowres</lowres>
+                <medres>https://gallica.bnf.fr/ark:/12148/bpt6k269136x.medres</medres>
+                <nqamoyen>87.32</nqamoyen>
+                <provenance>Gallica</provenance>
+                <thumbnail>https://gallica.bnf.fr/ark:/12148/bpt6k269136x.thumbnail</thumbnail>
+                <typedoc>periodiques</typedoc>
+                <uri>bpt6k269136x</uri>
+            </srw:extraRecordData>
+        </srw:record>
+        <srw:record>
+            <srw:recordSchema>http://www.openarchives.org/OAI/2.0/OAIdc.xsd</srw:recordSchema>
+            <srw:recordPacking>xml</srw:recordPacking>
+            <srw:recordData>
+                <oai_dc:dc>
+                    <dc:date>1889-1889</dc:date>
+                    <dc:format>Nombre total de vues : 170</dc:format>
+                    <dc:identifier>https://gallica.bnf.fr/ark:/12148/cb34448761h/date</dc:identifier>
+                    <dc:identifier>ISSN 11608889</dc:identifier>
+                    <dc:language>fre</dc:language>
+                    <dc:publisher>Goupil (Paris)</dc:publisher>
+                    <dc:relation>Notice du catalogue : http://catalogue.bnf.fr/ark:/12148/cb34448761h</dc:relation>
+                    <dc:relation>A pour reproduction : Figaro exposition (Paris. Reproduction numérique) = ISSN 2804-5432 (https://gallica.bnf.fr/ark:/12148/cb34448761h/date)</dc:relation>
+                    <dc:source>Bibliothèque nationale de France, département Estampes et photographie, PET FOL-YD2-2209</dc:source>
+                    <dc:subject>Exposition internationale (1889 ; Paris)</dc:subject>
+                    <dc:title>Figaro exposition (Paris)</dc:title>
+                    <dc:title>Figaro-exposition</dc:title>
+                    <dc:type>text</dc:type>
+                    <dc:type>texte</dc:type>
+                    <dc:type>publication en série imprimée</dc:type>
+                    <dc:type>printed serial</dc:type>
+                </oai_dc:dc>
+            </srw:recordData>
+            <srw:recordIdentifier>ark</srw:recordIdentifier>
+            <srw:recordPosition>1</srw:recordPosition>
+            <srw:extraRecordData>
+                <epubFile></epubFile>
+                <firstIndexationDate>2019/11/11</firstIndexationDate>
+                <highres>https://gallica.bnf.fr/ark:/12148/btv1b116000156.highres</highres>
+                <infoSupModifiable></infoSupModifiable>
+                <link>https://gallica.bnf.fr/ark:/12148/cb34448761h/date</link>
+                <lowres>https://gallica.bnf.fr/ark:/12148/btv1b116000156.lowres</lowres>
+                <medres>https://gallica.bnf.fr/ark:/12148/btv1b116000156.medres</medres>
+                <nqamoyen>0.0</nqamoyen>
+                <provenance>Gallica</provenance>
+                <thumbnail>https://gallica.bnf.fr/ark:/12148/btv1b116000156.thumbnail</thumbnail>
+                <typedoc>periodiques</typedoc>
+                <uri>btv1b116000156</uri>
+            </srw:extraRecordData>
+        </srw:record>
+        <srw:record>
+            <srw:recordSchema>http://www.openarchives.org/OAI/2.0/OAIdc.xsd</srw:recordSchema>
+            <srw:recordPacking>xml</srw:recordPacking>
+            <srw:recordData>
+                <oai_dc:dc>
+                    <dc:contributor>Villemessant, Hippolyte de (1810-1879). Directeur de publication / Directrice de publication</dc:contributor>
+                    <dc:contributor>Cochinat, Victor (1819-1886). Directeur de publication / Directrice de publication</dc:contributor>
+                    <dc:contributor>Woestyn, Eugène (1822-1861). Rédacteur / Rédactrice</dc:contributor>
+                    <dc:contributor>Noriac, Jules (1826-1882). Rédacteur / Rédactrice</dc:contributor>
+                    <dc:date>1856-187.</dc:date>
+                    <dc:description>Périodicité : Quotidien</dc:description>
+                    <dc:description>Etat de collection : A. 3, n.s., no. 1-307 (1858, 10 févr.-15 déc.)</dc:description>
+                    <dc:description>Appartient à l’ensemble documentaire : BIPNOUV</dc:description>
+                    <dc:description>Avec mode texte</dc:description>
+                    <dc:format>Nombre total de vues : 896</dc:format>
+                    <dc:identifier>https://gallica.bnf.fr/ark:/12148/cb327752064/date</dc:identifier>
+                    <dc:identifier>NUMP-12550</dc:identifier>
+                    <dc:identifier>ISSN 24961779</dc:identifier>
+                    <dc:language>fre</dc:language>
+                    <dc:publisher>[s.n.] (Paris)</dc:publisher>
+                    <dc:relation>Notice du catalogue : http://catalogue.bnf.fr/ark:/12148/cb327752064</dc:relation>
+                    <dc:relation>A pour reproduction : Figaro-programme (Paris. Reproduction numérique) = ISSN 2592-5288 (https://gallica.bnf.fr/ark:/12148/cb327752064/date)</dc:relation>
+                    <dc:source>Bibliothèque nationale de France, département Littérature et art, Z-5351</dc:source>
+                    <dc:title>Figaro-programme (Paris)</dc:title>
+                    <dc:title>Figaro-programme</dc:title>
+                    <dc:type>text</dc:type>
+                    <dc:type>texte</dc:type>
+                    <dc:type>publication en série imprimée</dc:type>
+                    <dc:type>printed serial</dc:type>
+                </oai_dc:dc>
+            </srw:recordData>
+            <srw:recordIdentifier>ark</srw:recordIdentifier>
+            <srw:recordPosition>2</srw:recordPosition>
+            <srw:extraRecordData>
+                <epubFile></epubFile>
+                <firstIndexationDate>2013/11/04</firstIndexationDate>
+                <highres>https://gallica.bnf.fr/ark:/12148/bpt6k6559003t.highres</highres>
+                <infoSupModifiable></infoSupModifiable>
+                <link>https://gallica.bnf.fr/ark:/12148/cb327752064/date</link>
+                <lowres>https://gallica.bnf.fr/ark:/12148/bpt6k6559003t.lowres</lowres>
+                <medres>https://gallica.bnf.fr/ark:/12148/bpt6k6559003t.medres</medres>
+                <nqamoyen>99.93</nqamoyen>
+                <provenance>Gallica</provenance>
+                <thumbnail>https://gallica.bnf.fr/ark:/12148/bpt6k6559003t.thumbnail</thumbnail>
+                <typedoc>periodiques</typedoc>
+                <uri>bpt6k6559003t</uri>
+            </srw:extraRecordData>
+        </srw:record>
+        <srw:record>
+            <srw:recordSchema>http://www.openarchives.org/OAI/2.0/OAIdc.xsd</srw:recordSchema>
+            <srw:recordPacking>xml</srw:recordPacking>
+            <srw:recordData>
+                <oai_dc:dc>
+                    <dc:date>1914-1914</dc:date>
+                    <dc:description>Périodicité : Quotidien</dc:description>
+                    <dc:description>Appartient à l’ensemble documentaire : BIPFPIG00</dc:description>
+                    <dc:description>Appartient à l’ensemble documentaire : BIPFPIG33</dc:description>
+                    <dc:identifier>https://gallica.bnf.fr/ark:/12148/cb34448920g/date</dc:identifier>
+                    <dc:identifier>NUMP-28871</dc:identifier>
+                    <dc:identifier>ISSN 11608846</dc:identifier>
+                    <dc:language>fre</dc:language>
+                    <dc:publisher>[s.n.] (Bordeaux)</dc:publisher>
+                    <dc:relation>Notice du catalogue : http://catalogue.bnf.fr/ark:/12148/cb34448920g</dc:relation>
+                    <dc:source>Bibliothèque nationale de France, département Philosophie, histoire, sciences de l'homme, FOL-LC13-9 (A)</dc:source>
+                    <dc:title>Le Figaro (Éd. de Bordeaux)</dc:title>
+                    <dc:title>Le Figaro</dc:title>
+                    <dc:type>text</dc:type>
+                    <dc:type>texte</dc:type>
+                    <dc:type>publication en série imprimée</dc:type>
+                    <dc:type>printed serial</dc:type>
+                </oai_dc:dc>
+            </srw:recordData>
+            <srw:recordIdentifier>ark</srw:recordIdentifier>
+            <srw:recordPosition>3</srw:recordPosition>
+            <srw:extraRecordData>
+                <epubFile></epubFile>
+                <firstIndexationDate>2024/09/01</firstIndexationDate>
+                <highres>https://gallica.bnf.fr/ark:/12148/bpt6k7059894d.highres</highres>
+                <infoSupModifiable></infoSupModifiable>
+                <link>https://gallica.bnf.fr/ark:/12148/cb34448920g/date</link>
+                <lowres>https://gallica.bnf.fr/ark:/12148/bpt6k7059894d.lowres</lowres>
+                <medres>https://gallica.bnf.fr/ark:/12148/bpt6k7059894d.medres</medres>
+                <nqamoyen>0.0</nqamoyen>
+                <provenance>Gallica</provenance>
+                <thumbnail>https://gallica.bnf.fr/ark:/12148/bpt6k7059894d.thumbnail</thumbnail>
+                <typedoc>periodiques</typedoc>
+                <uri>bpt6k7059894d</uri>
+            </srw:extraRecordData>
+        </srw:record>
+        <srw:record>
+            <srw:recordSchema>http://www.openarchives.org/OAI/2.0/OAIdc.xsd</srw:recordSchema>
+            <srw:recordPacking>xml</srw:recordPacking>
+            <srw:recordData>
+                <oai_dc:dc>
+                    <dc:date>1856-1885</dc:date>
+                    <dc:description>Etat de collection : a. 1 (1856)-a. 15 [i.e. 14] (1869) ; a. 18 (1873) ; [n.s., a. 1] (1877)-a. 9 (1885)</dc:description>
+                    <dc:identifier>https://gallica.bnf.fr/ark:/12148/cb34448926j/date</dc:identifier>
+                    <dc:identifier>NUMP-25861</dc:identifier>
+                    <dc:identifier>ISSN 11609044</dc:identifier>
+                    <dc:language>fre</dc:language>
+                    <dc:publisher>Martinon (Paris)</dc:publisher>
+                    <dc:publisher>aux bureaux du Figaro (Paris)</dc:publisher>
+                    <dc:publisher>PagnerrePagnerre (Paris)</dc:publisher>
+                    <dc:publisher>au Dépôt central des almanachs publiés à Parisau Dépôt central des almanachs publiés à Paris (Paris)</dc:publisher>
+                    <dc:publisher>à l'hôtel du Figaroà l'hôtel du Figaro (Paris)</dc:publisher>
+                    <dc:relation>Notice du catalogue : http://catalogue.bnf.fr/ark:/12148/cb34448926j</dc:relation>
+                    <dc:relation>A pour reproduction : Almanach du Figaro (Paris. Reproduction numérique) = ISSN 2969-6879 (https://gallica.bnf.fr/ark:/12148/cb34448926j/date)</dc:relation>
+                    <dc:source>Bibliothèque nationale de France, département Philosophie, histoire, sciences de l'homme, 4-LC33-14</dc:source>
+                    <dc:title>Almanach du Figaro (Paris)</dc:title>
+                    <dc:title>Almanach du Figaro</dc:title>
+                    <dc:type>text</dc:type>
+                    <dc:type>texte</dc:type>
+                    <dc:type>publication en série imprimée</dc:type>
+                    <dc:type>printed serial</dc:type>
+                </oai_dc:dc>
+            </srw:recordData>
+            <srw:recordIdentifier>ark</srw:recordIdentifier>
+            <srw:recordPosition>4</srw:recordPosition>
+            <srw:extraRecordData>
+                <epubFile></epubFile>
+                <firstIndexationDate>2023/02/12</firstIndexationDate>
+                <highres>https://gallica.bnf.fr/ark:/12148/bpt6k1427031d.highres</highres>
+                <infoSupModifiable></infoSupModifiable>
+                <link>https://gallica.bnf.fr/ark:/12148/cb34448926j/date</link>
+                <lowres>https://gallica.bnf.fr/ark:/12148/bpt6k1427031d.lowres</lowres>
+                <medres>https://gallica.bnf.fr/ark:/12148/bpt6k1427031d.medres</medres>
+                <nqamoyen>88.89</nqamoyen>
+                <provenance>Gallica</provenance>
+                <thumbnail>https://gallica.bnf.fr/ark:/12148/bpt6k1427031d.thumbnail</thumbnail>
+                <typedoc>periodiques</typedoc>
+                <uri>bpt6k1427031d</uri>
+            </srw:extraRecordData>
+        </srw:record>
+    </srw:records>
+    <srw:nextRecordPosition>6</srw:nextRecordPosition>
+</srw:searchRetrieveResponse>

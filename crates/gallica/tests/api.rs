@@ -45,14 +45,14 @@ async fn client(server: &MockServer) -> Client {
 async fn issues_years_and_list() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/services/Issues"))
+        .and(path("/date/periodique/gallica/1.0.0/Issues"))
         .and(query_param("ark", "ark:/12148/cb32798952c/date"))
         .and(query_param("date", "1937"))
         .respond_with(xml("issues_1937.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/Issues"))
+        .and(path("/date/periodique/gallica/1.0.0/Issues"))
         .and(query_param("ark", "ark:/12148/cb32798952c/date"))
         .respond_with(xml("issues_years.xml"))
         .mount(&server)
@@ -83,20 +83,20 @@ async fn issues_years_and_list() {
 async fn oai_record() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/services/OAIRecord"))
-        .and(query_param("ark", "bpt6k5738219s"))
+        .and(path("/document/oaidc/gallica/1.0.0/OAIRecord"))
+        .and(query_param("ark", "ark:/12148/bpt6k5738219s"))
         .respond_with(xml("oairecord.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/OAIRecord"))
-        .and(query_param("ark", "bpt6k1279113"))
+        .and(path("/document/oaidc/gallica/1.0.0/OAIRecord"))
+        .and(query_param("ark", "ark:/12148/bpt6k1279113"))
         .respond_with(xml("oairecord_audio.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/OAIRecord"))
-        .and(query_param("ark", "missing"))
+        .and(path("/document/oaidc/gallica/1.0.0/OAIRecord"))
+        .and(query_param("ark", "ark:/12148/missing"))
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
@@ -150,8 +150,8 @@ async fn oai_record() {
 async fn pagination_and_views() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/services/Pagination"))
-        .and(query_param("ark", "bpt6k5738219s"))
+        .and(path("/document/pagination/gallica/1.0.0/Pagination"))
+        .and(query_param("ark", "ark:/12148/bpt6k5738219s"))
         .respond_with(xml("pagination.xml"))
         .mount(&server)
         .await;
@@ -185,12 +185,12 @@ async fn pagination_and_views() {
 async fn views_fall_back_to_manifest() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/services/Pagination"))
+        .and(path("/document/pagination/gallica/1.0.0/Pagination"))
         .respond_with(ResponseTemplate::new(500))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/iiif/ark:/12148/bpt6k5738219s/manifest.json"))
+        .and(path("/presentation/iiif/gallica/1.0.0/presentation/v3/ark:/12148/bpt6k5738219s/manifest.json"))
         .respond_with(json("manifest.json"))
         .mount(&server)
         .await;
@@ -213,16 +213,16 @@ async fn views_fall_back_to_manifest() {
 async fn content_search() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/services/ContentSearch"))
-        .and(query_param("ark", "bpt6k5460422k"))
+        .and(path("/position/texte/gallica/1.0.0/ContentSearch"))
+        .and(query_param("ark", "ark:/12148/bpt6k5460422k"))
         .and(query_param("query", "hugo"))
         .and(query_param("page", "173"))
         .respond_with(xml("contentsearch_page.xml"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/services/ContentSearch"))
-        .and(query_param("ark", "bpt6k5460422k"))
+        .and(path("/occurence/texte/gallica/1.0.0/ContentSearch"))
+        .and(query_param("ark", "ark:/12148/bpt6k5460422k"))
         .and(query_param("query", "hugo"))
         .respond_with(xml("contentsearch.xml"))
         .mount(&server)
@@ -230,7 +230,7 @@ async fn content_search() {
     let c = client(&server).await;
     let ark = Ark::new("bpt6k5460422k").unwrap();
 
-    let r = c.content_search(&ark, "hugo", None, None).await.unwrap();
+    let r = c.content_search(&ark, "hugo", None).await.unwrap();
     assert_eq!(r.count, 2);
     assert_eq!(r.query, "hugo");
     assert_eq!(r.items[0].page, Some(357));
@@ -238,10 +238,7 @@ async fn content_search() {
     assert_eq!(r.items[0].highlights, vec!["HUGO"]);
     assert_eq!(r.items[1].page, Some(173));
 
-    let r = c
-        .content_search(&ark, "hugo", Some(173), None)
-        .await
-        .unwrap();
+    let r = c.content_search(&ark, "hugo", Some(173)).await.unwrap();
     assert_eq!(r.items.len(), 1);
     let item = &r.items[0];
     assert_eq!(item.page_width, Some(1153));
@@ -258,7 +255,7 @@ async fn content_search() {
 async fn sru_search_and_paging() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/SRU"))
+        .and(path("/recherche/sru/gallica/1.0.0/sru"))
         .and(query_param("operation", "searchRetrieve"))
         .and(query_param("version", "1.2"))
         .and(query_param("startRecord", "1"))
@@ -267,7 +264,7 @@ async fn sru_search_and_paging() {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/SRU"))
+        .and(path("/recherche/sru/gallica/1.0.0/sru"))
         .and(query_param("startRecord", "3"))
         .respond_with(xml("sru_page2.xml"))
         .mount(&server)
@@ -302,18 +299,20 @@ async fn sru_search_and_paging() {
 async fn iiif_info_manifest_and_image() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/iiif/ark:/12148/bpt6k5738219s/f1/info.json"))
+        .and(path(
+            "/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k5738219s/f1/info.json",
+        ))
         .respond_with(json("info.json"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/iiif/ark:/12148/bpt6k5738219s/manifest.json"))
+        .and(path("/presentation/iiif/gallica/1.0.0/presentation/v3/ark:/12148/bpt6k5738219s/manifest.json"))
         .respond_with(json("manifest.json"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path(
-            "/iiif/ark:/12148/bpt6k5738219s/f1/full/full/0/native.jpg",
+            "/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k5738219s/f1/full/max/0/default.jpg",
         ))
         .respond_with(
             ResponseTemplate::new(200).set_body_raw(b"\xFF\xD8JPEGDATA".to_vec(), "image/jpeg"),
@@ -322,7 +321,7 @@ async fn iiif_info_manifest_and_image() {
         .await;
     Mock::given(method("GET"))
         .and(path(
-            "/iiif/ark:/12148/bpt6k5738219s/f2/full/1000,/0/native.jpg",
+            "/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k5738219s/f2/full/1000,/0/default.jpg",
         ))
         .respond_with(ResponseTemplate::new(200).set_body_raw("<html>blocked</html>", "text/html"))
         .mount(&server)
@@ -361,7 +360,7 @@ async fn download_with_retry_and_skip() {
     // First call fails with 503, second succeeds.
     Mock::given(method("GET"))
         .and(path(
-            "/iiif/ark:/12148/bpt6k5738219s/f1/full/full/0/native.jpg",
+            "/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k5738219s/f1/full/max/0/default.jpg",
         ))
         .respond_with(ResponseTemplate::new(503))
         .up_to_n_times(1)
@@ -370,7 +369,7 @@ async fn download_with_retry_and_skip() {
         .await;
     Mock::given(method("GET"))
         .and(path(
-            "/iiif/ark:/12148/bpt6k5738219s/f1/full/full/0/native.jpg",
+            "/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k5738219s/f1/full/max/0/default.jpg",
         ))
         .respond_with(ResponseTemplate::new(200).set_body_raw(vec![7u8; 5000], "image/jpeg"))
         .expect(1)
@@ -417,7 +416,7 @@ async fn download_with_retry_and_skip() {
 async fn retries_give_up() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/services/Pagination"))
+        .and(path("/document/pagination/gallica/1.0.0/Pagination"))
         .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "0"))
         .expect(3)
         .mount(&server)
@@ -440,12 +439,14 @@ async fn retries_give_up() {
 async fn text_alto_pdf_and_preview_urls() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/ark:/12148/bpt6k5619759j/f5n2.texteBrut"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("<html>texte</html>"))
+        .and(path(
+            "/texte/brut/gallica/1.0.0/ark:/12148/bpt6k5619759j/f5n2.texteBrut",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_string("texte"))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/RequestDigitalElement"))
+        .and(path("/texte/ocr/gallica/1.0.0/RequestDigitalElement"))
         .and(query_param("O", "bpt6k5619759j"))
         .and(query_param("E", "ALTO"))
         .and(query_param("Deb", "3"))
@@ -453,16 +454,27 @@ async fn text_alto_pdf_and_preview_urls() {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/ark:/12148/bpt6k5619759j/f2.thumbnail"))
+        .and(path(
+            "/image/gallica/1.0.0/ark:/12148/bpt6k5619759j/f2.thumbnail",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_raw(b"img".to_vec(), "image/jpeg"))
         .mount(&server)
         .await;
     let c = client(&server).await;
     let ark = Ark::new("bpt6k5619759j").unwrap();
 
-    assert_eq!(
-        c.text(&ark, Some((5, 2))).await.unwrap(),
-        "<html>texte</html>"
+    assert_eq!(c.text(&ark, Some((5, 2))).await.unwrap(), "texte");
+    assert!(
+        c.text_url(&ark, Some((5, 1)))
+            .unwrap()
+            .as_str()
+            .ends_with("/texte/brut/gallica/1.0.0/ark:/12148/bpt6k5619759j/f5.texteBrut")
+    );
+    assert!(
+        c.preview_url(&ark, 2, PreviewSize::HighRes)
+            .unwrap()
+            .as_str()
+            .ends_with("/image/gallica/1.0.0/ark:/12148/bpt6k5619759j/f2.highres")
     );
     assert_eq!(c.alto(&ark, 3).await.unwrap(), "<alto/>");
     assert_eq!(
@@ -485,7 +497,7 @@ async fn text_alto_pdf_and_preview_urls() {
         c.text_url(&ark, None)
             .unwrap()
             .as_str()
-            .ends_with("/ark:/12148/bpt6k5619759j.texteBrut")
+            .ends_with("/texte/brut/gallica/1.0.0/ark:/12148/bpt6k5619759j.texteBrut")
     );
 }
 
@@ -501,7 +513,9 @@ fn resource_parsing() {
 async fn download_view_with_variants() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/ark:/12148/bpt6k961287k/f2.highres"))
+        .and(path(
+            "/image/gallica/1.0.0/ark:/12148/bpt6k961287k/f2.highres",
+        ))
         .respond_with(
             ResponseTemplate::new(200).set_body_raw(b"\xFF\xD8highres".to_vec(), "image/jpeg"),
         )
@@ -510,7 +524,7 @@ async fn download_view_with_variants() {
         .await;
     Mock::given(method("GET"))
         .and(path(
-            "/iiif/ark:/12148/bpt6k961287k/f2/full/full/0/native.jpg",
+            "/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k961287k/f2/full/max/0/default.jpg",
         ))
         .respond_with(
             ResponseTemplate::new(200).set_body_raw(b"\xFF\xD8full".to_vec(), "image/jpeg"),

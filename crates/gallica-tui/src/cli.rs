@@ -67,11 +67,11 @@ pub struct Overrides {
     #[arg(long, global = true)]
     pub overwrite: bool,
 
-    /// Also save the plain text of each issue (5 per minute quota).
+    /// Also save the plain text of each issue (6 per minute quota).
     #[arg(long, global = true)]
     pub save_text: bool,
 
-    /// Do not ask for confirmation (needed for full resolution downloads).
+    /// Do not ask for confirmation (needed for the `full` variant).
     #[arg(long, short = 'y', global = true)]
     pub yes: bool,
 

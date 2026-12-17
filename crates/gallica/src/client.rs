@@ -4,6 +4,10 @@
 //! downloader needs: a minimum interval between requests, bounded download
 //! concurrency, and automatic retries with exponential backoff on transient
 //! failures (HTTP 429/5xx, timeouts, connection resets).
+//!
+//! Requests go to the BnF API gateway, `https://openapi.bnf.fr/`, where each
+//! service lives under its own prefix (see [`endpoint`]). Only the PDF export
+//! has no counterpart there and is still asked from `https://gallica.bnf.fr/`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,7 +18,7 @@ use reqwest::{Response, StatusCode};
 use tokio::sync::{Mutex, Semaphore};
 use url::Url;
 
-use crate::ark::GALLICA_BASE_URL;
+use crate::ark::{GALLICA_API_BASE_URL, GALLICA_BASE_URL};
 use crate::error::{Error, Result};
 use crate::quota::{QuotaClass, QuotaSet, QuotaWaitHook, Quotas};
 
@@ -24,6 +28,38 @@ pub const DEFAULT_USER_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (Rust client for the Gallica APIs)"
 );
+
+/// Paths of the Gallica services on the gateway, relative to the base URL.
+///
+/// The `1.0.0` segment is the version of the API product, not of the
+/// standard it serves.
+pub mod endpoint {
+    /// `Issues`: years and issues of a periodical.
+    pub const ISSUES: &str = "date/periodique/gallica/1.0.0/Issues";
+    /// `OAIRecord`: bibliographic record of a document.
+    pub const OAI_RECORD: &str = "document/oaidc/gallica/1.0.0/OAIRecord";
+    /// `Pagination`: views of a document.
+    pub const PAGINATION: &str = "document/pagination/gallica/1.0.0/Pagination";
+    /// `Toc`: table of contents.
+    pub const TOC: &str = "document/tdm/gallica/1.0.0/Toc";
+    /// `ContentSearch` without a page: the matches in a document. The
+    /// spelling is the gateway's.
+    pub const CONTENT_SEARCH_OCCURRENCES: &str = "occurence/texte/gallica/1.0.0/ContentSearch";
+    /// `ContentSearch` with a page: the word boxes on one view.
+    pub const CONTENT_SEARCH_POSITIONS: &str = "position/texte/gallica/1.0.0/ContentSearch";
+    /// SRU search.
+    pub const SRU: &str = "recherche/sru/gallica/1.0.0/sru";
+    /// Prefix of the pre-computed images, followed by `ark:/...`.
+    pub const IMAGE: &str = "image/gallica/1.0.0";
+    /// Prefix of the plain text exports, followed by `ark:/...`.
+    pub const TEXT: &str = "texte/brut/gallica/1.0.0";
+    /// ALTO OCR.
+    pub const ALTO: &str = "texte/ocr/gallica/1.0.0/RequestDigitalElement";
+    /// Prefix of the IIIF Image API 3, followed by `ark:/...`.
+    pub const IIIF_IMAGE: &str = "image/iiif/gallica/1.0.0/image/v3";
+    /// Prefix of the IIIF Presentation API 3, followed by `ark:/...`.
+    pub const IIIF_PRESENTATION: &str = "presentation/iiif/gallica/1.0.0/presentation/v3";
+}
 
 /// Retry policy for transient failures.
 #[derive(Debug, Clone)]
@@ -67,6 +103,7 @@ impl RetryPolicy {
 #[derive(Clone)]
 pub struct ClientBuilder {
     base_url: Url,
+    legacy_base_url: Url,
     user_agent: String,
     timeout: Duration,
     connect_timeout: Duration,
@@ -90,11 +127,12 @@ impl std::fmt::Debug for ClientBuilder {
 impl Default for ClientBuilder {
     fn default() -> Self {
         ClientBuilder {
-            base_url: Url::parse(GALLICA_BASE_URL).expect("constant URL"),
+            base_url: Url::parse(GALLICA_API_BASE_URL).expect("constant URL"),
+            legacy_base_url: Url::parse(GALLICA_BASE_URL).expect("constant URL"),
             user_agent: DEFAULT_USER_AGENT.to_string(),
             timeout: Duration::from_secs(120),
             connect_timeout: Duration::from_secs(20),
-            min_request_interval: Duration::from_millis(250),
+            min_request_interval: Duration::from_millis(400),
             max_concurrent_downloads: 2,
             retry: RetryPolicy::default(),
             quotas: Quotas::default(),
@@ -109,14 +147,20 @@ impl ClientBuilder {
         Self::default()
     }
 
-    /// Overrides the Gallica base URL (useful for tests and mirrors).
+    /// Overrides the base URL of every request (useful for tests and
+    /// mirrors): the gateway's, and the one PDF exports are asked from.
     pub fn base_url(mut self, url: impl AsRef<str>) -> Result<Self> {
-        let mut url = Url::parse(url.as_ref())?;
-        if !url.path().ends_with('/') {
-            let p = format!("{}/", url.path());
-            url.set_path(&p);
-        }
+        let url = parse_base(url.as_ref())?;
+        self.legacy_base_url = url.clone();
         self.base_url = url;
+        Ok(self)
+    }
+
+    /// Overrides only the base URL PDF exports are asked from
+    /// (default `https://gallica.bnf.fr/`). Call it after
+    /// [`ClientBuilder::base_url`].
+    pub fn legacy_base_url(mut self, url: impl AsRef<str>) -> Result<Self> {
+        self.legacy_base_url = parse_base(url.as_ref())?;
         Ok(self)
     }
 
@@ -134,7 +178,8 @@ impl ClientBuilder {
     }
 
     /// Minimum delay between two requests, across all tasks sharing the
-    /// client (default 250 ms, i.e. at most 4 requests per second).
+    /// client (default 400 ms, i.e. the 150 requests per minute the gateway
+    /// allows in total).
     pub fn min_request_interval(mut self, interval: Duration) -> Self {
         self.min_request_interval = interval;
         self
@@ -187,6 +232,7 @@ impl ClientBuilder {
             inner: Arc::new(Inner {
                 http,
                 base_url: self.base_url,
+                legacy_base_url: self.legacy_base_url,
                 retry: self.retry,
                 throttle: Throttle::new(self.min_request_interval),
                 download_permits: Semaphore::new(self.max_concurrent_downloads),
@@ -206,6 +252,7 @@ pub struct Client {
 struct Inner {
     http: reqwest::Client,
     base_url: Url,
+    legacy_base_url: Url,
     retry: RetryPolicy,
     throttle: Throttle,
     download_permits: Semaphore,
@@ -246,18 +293,20 @@ impl Client {
 
     /// Builds a URL relative to the base URL.
     ///
-    /// Gallica paths start with `ark:/`, which `Url::join` would read as a
+    /// Gallica paths contain `ark:/`, which `Url::join` would read as a
     /// scheme, so the path is appended by hand.
     pub fn url(&self, path: &str) -> Result<Url> {
-        let mut url = self.inner.base_url.clone();
-        let joined = format!("{}{}", url.path(), path.trim_start_matches('/'));
-        url.set_path(&joined);
-        Ok(url)
+        Ok(append(&self.inner.base_url, path))
     }
 
-    /// Builds a `services/<name>` URL with query parameters.
-    pub fn service_url(&self, service: &str, params: &[(&str, &str)]) -> Result<Url> {
-        let mut url = self.url(&format!("services/{service}"))?;
+    /// Builds a URL on `gallica.bnf.fr`, for what the gateway does not serve.
+    pub fn legacy_url(&self, path: &str) -> Result<Url> {
+        Ok(append(&self.inner.legacy_base_url, path))
+    }
+
+    /// Builds the URL of a service (see [`endpoint`]) with query parameters.
+    pub fn service_url(&self, endpoint: &str, params: &[(&str, &str)]) -> Result<Url> {
+        let mut url = self.url(endpoint)?;
         {
             let mut q = url.query_pairs_mut();
             for (k, v) in params {
@@ -323,7 +372,13 @@ impl Client {
 
     /// GET and return the body as text.
     pub async fn get_text(&self, url: Url) -> Result<String> {
-        Ok(self.get(url).await?.text().await?)
+        self.get_text_classed(url, QuotaClass::Default).await
+    }
+
+    /// Like [`Client::get_text`], counting the request against the quota of
+    /// the given class.
+    pub async fn get_text_classed(&self, url: Url, class: QuotaClass) -> Result<String> {
+        Ok(self.request(url, class, None).await?.text().await?)
     }
 
     /// GET and return the body as bytes.
@@ -333,26 +388,33 @@ impl Client {
 
     /// GET and deserialise the body as JSON.
     pub async fn get_json<T: serde::de::DeserializeOwned>(&self, url: Url) -> Result<T> {
+        self.get_json_classed(url, QuotaClass::Default).await
+    }
+
+    /// Like [`Client::get_json`], counting the request against the quota of
+    /// the given class.
+    pub async fn get_json_classed<T: serde::de::DeserializeOwned>(
+        &self,
+        url: Url,
+        class: QuotaClass,
+    ) -> Result<T> {
         let text = self
-            .request(
-                url,
-                QuotaClass::Default,
-                Some("application/json, application/ld+json"),
-            )
+            .request(url, class, Some("application/json, application/ld+json"))
             .await?
             .text()
             .await?;
         Ok(serde_json::from_str(&text)?)
     }
 
-    /// Reads a whole body into memory, paced by the bandwidth cap.
-    pub(crate) async fn read_body(&self, resp: Response) -> Result<Bytes> {
+    /// Reads a whole body into memory, paced by the transfer volume of the
+    /// class, if it has one.
+    pub(crate) async fn read_body(&self, resp: Response, class: QuotaClass) -> Result<Bytes> {
         use futures::StreamExt;
         let mut out = bytes::BytesMut::with_capacity(resp.content_length().unwrap_or(0) as usize);
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
-            if let Some(b) = self.inner.quotas.bandwidth() {
+            if let Some(b) = self.inner.quotas.bandwidth(class) {
                 b.consume(chunk.len()).await;
             }
             out.extend_from_slice(&chunk);
@@ -360,8 +422,11 @@ impl Client {
         Ok(out.freeze())
     }
 
-    pub(crate) fn bandwidth_limiter(&self) -> Option<&crate::quota::BandwidthLimiter> {
-        self.inner.quotas.bandwidth()
+    pub(crate) fn bandwidth_limiter(
+        &self,
+        class: QuotaClass,
+    ) -> Option<&crate::quota::BandwidthLimiter> {
+        self.inner.quotas.bandwidth(class)
     }
 
     /// Acquires a download slot; dropped when the download finishes.
@@ -372,6 +437,22 @@ impl Client {
             .await
             .expect("semaphore is never closed")
     }
+}
+
+fn parse_base(url: &str) -> Result<Url> {
+    let mut url = Url::parse(url)?;
+    if !url.path().ends_with('/') {
+        let p = format!("{}/", url.path());
+        url.set_path(&p);
+    }
+    Ok(url)
+}
+
+fn append(base: &Url, path: &str) -> Url {
+    let mut url = base.clone();
+    let joined = format!("{}{}", url.path(), path.trim_start_matches('/'));
+    url.set_path(&joined);
+    url
 }
 
 /// Turns a response into an error unless the status is a success.
@@ -461,12 +542,20 @@ mod tests {
     fn ark_paths_stay_relative() {
         let c = Client::new();
         assert_eq!(
-            c.url("ark:/12148/bpt6k5619759j.pdf").unwrap().as_str(),
+            c.legacy_url("ark:/12148/bpt6k5619759j.pdf")
+                .unwrap()
+                .as_str(),
             "https://gallica.bnf.fr/ark:/12148/bpt6k5619759j.pdf"
         );
         assert_eq!(
-            c.url("/SRU").unwrap().as_str(),
-            "https://gallica.bnf.fr/SRU"
+            c.url(endpoint::SRU).unwrap().as_str(),
+            "https://openapi.bnf.fr/recherche/sru/gallica/1.0.0/sru"
+        );
+        assert_eq!(
+            c.service_url(endpoint::ISSUES, &[("ark", "ark:/12148/cb1/date")])
+                .unwrap()
+                .as_str(),
+            "https://openapi.bnf.fr/date/periodique/gallica/1.0.0/Issues?ark=ark%3A%2F12148%2Fcb1%2Fdate"
         );
         let c = Client::builder()
             .base_url("http://127.0.0.1:1234/prefix")
@@ -474,14 +563,14 @@ mod tests {
             .build()
             .unwrap();
         assert_eq!(
-            c.url("ark:/12148/x/f1n2.texteBrut").unwrap().as_str(),
-            "http://127.0.0.1:1234/prefix/ark:/12148/x/f1n2.texteBrut"
-        );
-        assert_eq!(
-            c.service_url("Issues", &[("ark", "ark:/12148/cb1/date")])
+            c.url("texte/brut/gallica/1.0.0/ark:/12148/x/f1.texteBrut")
                 .unwrap()
                 .as_str(),
-            "http://127.0.0.1:1234/prefix/services/Issues?ark=ark%3A%2F12148%2Fcb1%2Fdate"
+            "http://127.0.0.1:1234/prefix/texte/brut/gallica/1.0.0/ark:/12148/x/f1.texteBrut"
+        );
+        assert_eq!(
+            c.legacy_url("ark:/12148/x.pdf").unwrap().as_str(),
+            "http://127.0.0.1:1234/prefix/ark:/12148/x.pdf"
         );
     }
 }

@@ -1,13 +1,14 @@
-//! The Gallica *Document* API: `Issues`, `OAIRecord`, `Pagination`,
+//! The Gallica document services: `Issues`, `OAIRecord`, `Pagination`,
 //! `ContentSearch`, `Toc`, plain text, ALTO OCR, PDF and preview images.
 //!
-//! See <https://api.bnf.fr/fr/api-document-de-gallica>.
+//! See <https://api.bnf.fr/fr/metadonnees-et-structure-des-documents-gallica>
+//! and <https://api.bnf.fr/fr/rechercher-et-recuperer-le-texte-des-documents-gallica>.
 
 use bytes::Bytes;
 use url::Url;
 
 use crate::ark::Ark;
-use crate::client::Client;
+use crate::client::{Client, endpoint};
 use crate::dc::DublinCore;
 use crate::download::{DownloadOptions, DownloadOutcome};
 use crate::error::{Error, Result};
@@ -361,12 +362,9 @@ pub enum PreviewSize {
 }
 
 impl PreviewSize {
-    /// The quota class: only `highres` previews are rate limited by the BnF.
+    /// The quota class: the same for every size.
     pub fn quota_class(self) -> QuotaClass {
-        match self {
-            PreviewSize::HighRes => QuotaClass::HighResPreview,
-            _ => QuotaClass::Default,
-        }
+        QuotaClass::Preview
     }
 
     /// The qualifier used in URLs.
@@ -387,7 +385,7 @@ impl PreviewSize {
 impl Client {
     /// Lists the years for which a periodical has issues online.
     pub async fn issue_years(&self, periodical: &Ark) -> Result<IssueYears> {
-        let url = self.service_url("Issues", &[("ark", &periodical.issues_id())])?;
+        let url = self.service_url(endpoint::ISSUES, &[("ark", &periodical.issues_id())])?;
         let xml = self.get_text(url).await?;
         parse_issue_years(&xml)
     }
@@ -395,7 +393,7 @@ impl Client {
     /// Lists the issues of a periodical for one year.
     pub async fn issues(&self, periodical: &Ark, year: u16) -> Result<IssueList> {
         let url = self.service_url(
-            "Issues",
+            endpoint::ISSUES,
             &[
                 ("ark", &periodical.issues_id()),
                 ("date", &year.to_string()),
@@ -407,47 +405,46 @@ impl Client {
 
     /// Fetches the bibliographic record of a document.
     pub async fn oai_record(&self, ark: &Ark) -> Result<OaiRecord> {
-        let url = self.service_url("OAIRecord", &[("ark", ark.name())])?;
+        let url = self.service_url(endpoint::OAI_RECORD, &[("ark", &ark.id())])?;
         let xml = self.get_text(url).await?;
         parse_oai_record(&xml)
     }
 
     /// Fetches the page structure of a document.
     pub async fn pagination(&self, ark: &Ark) -> Result<Pagination> {
-        let url = self.service_url("Pagination", &[("ark", ark.name())])?;
+        let url = self.service_url(endpoint::PAGINATION, &[("ark", &ark.id())])?;
         let xml = self.get_text(url).await?;
         parse_pagination(&xml)
     }
 
-    /// Searches the full text of a document. Without `page`, returns the
-    /// pages that match with an excerpt (10 per call, use `start_result` to
-    /// page through). With `page`, returns the word boxes on that view.
+    /// Searches the full text of a document. Without `page`, returns every
+    /// page that matches, with an excerpt. With `page`, returns the word
+    /// boxes on that view. The two are separate services on the gateway.
     pub async fn content_search(
         &self,
         ark: &Ark,
         query: &str,
         page: Option<u32>,
-        start_result: Option<u32>,
     ) -> Result<ContentSearchResults> {
+        let id = ark.id();
         let page_s;
-        let start_s;
-        let mut params: Vec<(&str, &str)> = vec![("ark", ark.name()), ("query", query)];
-        if let Some(p) = page {
-            page_s = p.to_string();
-            params.push(("page", &page_s));
-        }
-        if let Some(s) = start_result {
-            start_s = s.to_string();
-            params.push(("startResult", &start_s));
-        }
-        let url = self.service_url("ContentSearch", &params)?;
+        let mut params: Vec<(&str, &str)> = vec![("ark", &id), ("query", query)];
+        let service = match page {
+            Some(p) => {
+                page_s = p.to_string();
+                params.push(("page", &page_s));
+                endpoint::CONTENT_SEARCH_POSITIONS
+            }
+            None => endpoint::CONTENT_SEARCH_OCCURRENCES,
+        };
+        let url = self.service_url(service, &params)?;
         let xml = self.get_text(url).await?;
         parse_content_search(&xml)
     }
 
     /// Fetches the table of contents of a document.
     pub async fn toc(&self, ark: &Ark) -> Result<Toc> {
-        let url = self.service_url("Toc", &[("ark", &ark.id())])?;
+        let url = self.service_url(endpoint::TOC, &[("ark", &ark.id())])?;
         let body = self.get_text(url).await?;
         Ok(parse_toc(body))
     }
@@ -455,24 +452,34 @@ impl Client {
     /// URL of the plain text (`texteBrut`) of a document, optionally limited
     /// to `count` views starting at view `from`.
     pub fn text_url(&self, ark: &Ark, range: Option<(u32, u32)>) -> Result<Url> {
+        let text = endpoint::TEXT;
         match range {
-            Some((from, count)) => self.url(&format!("{}/f{from}n{count}.texteBrut", ark.id())),
-            None => self.url(&format!("{}.texteBrut", ark.id())),
+            Some((from, 1)) => self.url(&format!("{text}/{}/f{from}.texteBrut", ark.id())),
+            Some((from, count)) => {
+                self.url(&format!("{text}/{}/f{from}n{count}.texteBrut", ark.id()))
+            }
+            None => self.url(&format!("{text}/{}.texteBrut", ark.id())),
         }
     }
 
-    /// Fetches the plain text of a document (HTML wrapped, with a
-    /// bibliographic header), optionally limited to a range of views.
+    /// Fetches the plain text of a document, optionally limited to a range
+    /// of views `(from, count)`.
+    ///
+    /// The BnF deprecates the whole document form (`None`) and allows it 6
+    /// times per minute, against 20 for a view. Only the whole document and
+    /// the single view (`count` of 1) forms are documented.
     pub async fn text(&self, ark: &Ark, range: Option<(u32, u32)>) -> Result<String> {
-        let resp = self
-            .get_classed(self.text_url(ark, range)?, QuotaClass::Text)
-            .await?;
-        Ok(resp.text().await?)
+        let class = match range {
+            Some(_) => QuotaClass::ViewText,
+            None => QuotaClass::DocumentText,
+        };
+        self.get_text_classed(self.text_url(ark, range)?, class)
+            .await
     }
 
     /// URL of the ALTO OCR of one view.
     pub fn alto_url(&self, ark: &Ark, view: u32) -> Result<Url> {
-        let mut url = self.url("RequestDigitalElement")?;
+        let mut url = self.url(endpoint::ALTO)?;
         url.query_pairs_mut()
             .append_pair("O", ark.name())
             .append_pair("E", "ALTO")
@@ -482,30 +489,36 @@ impl Client {
 
     /// Fetches the ALTO OCR XML of one view.
     pub async fn alto(&self, ark: &Ark, view: u32) -> Result<String> {
-        self.get_text(self.alto_url(ark, view)?).await
+        self.get_text_classed(self.alto_url(ark, view)?, QuotaClass::Alto)
+            .await
     }
 
     /// URL of the PDF of a document, optionally limited to `count` views
     /// starting at view `from`.
+    ///
+    /// The gateway has no PDF export: this is the `gallica.bnf.fr` address,
+    /// which the BnF may retire and which sits behind a bot challenge.
     pub fn pdf_url(&self, ark: &Ark, range: Option<(u32, u32)>) -> Result<Url> {
         match range {
-            Some((from, count)) => self.url(&format!("{}/f{from}n{count}.pdf", ark.id())),
-            None => self.url(&format!("{}.pdf", ark.id())),
+            Some((from, count)) => self.legacy_url(&format!("{}/f{from}n{count}.pdf", ark.id())),
+            None => self.legacy_url(&format!("{}.pdf", ark.id())),
         }
     }
 
     /// Fetches the PDF of a document into memory. Prefer
-    /// [`Client::download`] for large documents.
+    /// [`Client::download_pdf`] for large documents. See
+    /// [`Client::pdf_url`] for the status of this service.
     pub async fn pdf(&self, ark: &Ark, range: Option<(u32, u32)>) -> Result<Bytes> {
         let _permit = self.download_permit().await;
         let resp = self
             .get_classed(self.pdf_url(ark, range)?, QuotaClass::Pdf)
             .await?;
-        self.read_body(resp).await
+        self.read_body(resp, QuotaClass::Pdf).await
     }
 
     /// Downloads the PDF of a document to a file. See [`Client::download`]
-    /// for the behaviour of `options`.
+    /// for the behaviour of `options` and [`Client::pdf_url`] for the status
+    /// of this service.
     pub async fn download_pdf(
         &self,
         ark: &Ark,
@@ -519,15 +532,21 @@ impl Client {
 
     /// URL of a pre-computed preview image of one view.
     pub fn preview_url(&self, ark: &Ark, view: u32, size: PreviewSize) -> Result<Url> {
-        self.url(&format!("{}/f{view}.{}", ark.id(), size.qualifier()))
+        self.url(&format!(
+            "{}/{}/f{view}.{}",
+            endpoint::IMAGE,
+            ark.id(),
+            size.qualifier()
+        ))
     }
 
     /// Fetches a pre-computed preview image of one view.
     pub async fn preview(&self, ark: &Ark, view: u32, size: PreviewSize) -> Result<Bytes> {
+        let class = size.quota_class();
         let resp = self
-            .get_classed(self.preview_url(ark, view, size)?, size.quota_class())
+            .get_classed(self.preview_url(ark, view, size)?, class)
             .await?;
-        self.read_body(resp).await
+        self.read_body(resp, class).await
     }
 }
 
@@ -876,6 +895,7 @@ fn decode_html(s: &str) -> String {
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
+        .replace("&apos;", "'")
         .replace("&nbsp;", " ");
     for (ent, ch) in [
         ("&eacute;", 'é'),
@@ -987,6 +1007,14 @@ mod tests {
         );
         assert_eq!(Date::from_day_of_year(1937, 0), None);
         assert_eq!(Date::from_day_of_year(1937, 366), None);
+    }
+
+    #[test]
+    fn html_entities() {
+        assert_eq!(
+            decode_html("PLAGE D&apos;&#201;TRETAT &amp; C&eacute;"),
+            "PLAGE D'ÉTRETAT & Cé"
+        );
     }
 
     #[test]

@@ -480,7 +480,7 @@ mod tests {
                 views_known: false,
                 metadata_requests: 5,
                 image_requests: 16,
-                image_class: QuotaClass::HighResPreview,
+                image_class: QuotaClass::Preview,
                 text_requests: 0,
                 minimum: None,
                 bytes_guess: 0,

@@ -131,7 +131,7 @@ Persisted as TOML in the platform config directory
 `~/.config/gallica/config.toml`). Loading goes through the `config` crate,
 layering, last wins: the defaults, the file (optional), then `GALLICA_*`
 environment variables (`GALLICA_CONTACT`, `GALLICA_OUTPUT_DIR`, and `__` for
-nested keys: `GALLICA_QUOTAS__TEXTS_PER_MINUTE`). The UI and CLI flags then
+nested keys: `GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE`). The UI and CLI flags then
 override per run. Saving writes the TOML file, including any values that came
 from the environment.
 
@@ -140,9 +140,11 @@ contact = "you@example.org"          # appended to the User-Agent; required befo
 output_dir = "~/Gallica"
 variant = "highres"                   # highres | medres | width:<px> | full
 overwrite = false
-save_text = false                     # also fetch texteBrut per issue (5/min quota)
-[quotas]                              # optional overrides if the BnF grants more
-full_res_images_per_minute = 5
+save_text = false                     # also fetch texteBrut per issue (6/min quota)
+[quotas]                              # optional overrides if the BnF grants more;
+requests_per_minute = 150             # a limit left out of the table is off
+iiif_images_per_minute = 100
+iiif_bytes_per_minute = 15000000
 ```
 
 ### 4.4 Planning
@@ -155,8 +157,11 @@ full_res_images_per_minute = 5
    run, so the estimate uses the known average (8 views per issue for the
    periodical sampled) until real numbers replace it.
 3. Estimate: requests per quota class (metadata calls are `Default`, images
-   follow the variant's class) and `Quotas::minimum_duration`. The UI shows it
-   before Start and asks for confirmation when the variant is full resolution.
+   follow the variant's class), then the slowest of `Quotas::minimum_duration`
+   for the images and the texts, `minimum_transfer_duration` for the 15 MB
+   per minute of IIIF, and `minimum_duration_overall` for the 150 requests
+   per minute shared by everything. The UI shows it before Start and asks for
+   confirmation when the variant is `full`, the largest IIIF image.
 
 ### 4.5 Run
 
@@ -165,16 +170,19 @@ views inside an item are fetched with the SDK's bounded concurrency. Per item:
 
 1. `oai_record` → write `metadata.json` (Dublin Core + typedoc + OCR quality).
 2. `pagination` → view list with master sizes → update totals.
-3. For each view, `download_view` with the chosen variant. Existing files are
-   skipped by the SDK, which is what makes a re-run a resume.
-4. Optionally `text` → `text.html`.
+3. For each view, `download_view` with the chosen variant, a `width:<px>`
+   being brought down to the width of the view's master, above which Gallica
+   answers 400. Existing files are skipped by the SDK, which is what makes a
+   re-run a resume.
+4. Optionally `text` → `text.txt` (plain text since the gateway).
 5. Write `done.json` (variant, view count, timestamp). On a later run an item
    with a matching `done.json` is skipped without any request.
 
 Errors on one view are retried by the SDK; a persistent failure marks the item
-`Failed` with the message, and the run continues. A Cloudflare challenge (HTTP
-403 with the "Just a moment" body) is recognised and reported as one clear log
-line, and the run stops, since every further request would fail the same way.
+`Failed` with the message, and the run continues. A refusal (HTTP 403, which
+the gateway keeps distinct from the 429 of a quota) is reported as one clear
+log line, and the run stops, since every further request would fail the same
+way.
 
 ### 4.6 Output layout
 
@@ -186,7 +194,7 @@ line, and the run stops, since every further request would fail the same way.
       1921-11-03 bpt6k961263c/            "<date> <ark>", date from dayOfYear
         metadata.json
         f0001.jpg … f0008.jpg
-        text.html                          only with save_text
+        text.txt                           only with save_text
         done.json
   bpt6k961287k - Les Belles images/       single document: same inner layout
 ```

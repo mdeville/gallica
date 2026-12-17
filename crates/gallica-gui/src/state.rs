@@ -21,7 +21,7 @@ impl Confirm {
     pub fn message(self) -> &'static str {
         match self {
             Confirm::StartFullRes => {
-                "Full resolution is limited to 5 images per minute by the BnF. The estimate in Details applies. Start anyway?"
+                "The largest images are limited to 15 MB per minute by the BnF, about 10 pages. The estimate in Details applies. Start anyway?"
             }
             Confirm::QuitRunning => "A run is in progress. Quit and cancel it?",
             Confirm::Cancel => "Cancel the run after the current views?",

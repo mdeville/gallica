@@ -137,7 +137,7 @@ pub enum ArkError {
     #[error("empty input")]
     Empty,
     /// The host is not a Gallica host.
-    #[error("unsupported host {0:?}: only gallica.bnf.fr URLs are accepted")]
+    #[error("unsupported host {0:?}: only gallica.bnf.fr and openapi.bnf.fr URLs are accepted")]
     UnsupportedHost(String),
     /// The name assigning authority number is not the BnF one.
     #[error("unsupported NAAN {0:?}: only 12148 (BnF) is accepted")]
