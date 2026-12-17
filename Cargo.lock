@@ -1401,7 +1401,7 @@ dependencies = [
 
 [[package]]
 name = "gallica"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "futures",
@@ -1420,7 +1420,7 @@ dependencies = [
 
 [[package]]
 name = "gallica-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "config",
  "directories",
@@ -1442,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "gallica-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "eframe",
@@ -1457,7 +1457,7 @@ dependencies = [
 
 [[package]]
 name = "gallica-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "crossterm",
