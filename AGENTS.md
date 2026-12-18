@@ -1,0 +1,78 @@
+# AGENTS.md
+
+Bulk downloader for Gallica (the BnF's digital library). `README.md` covers
+usage, `docs/SPEC.md` the application design. The spec's code blocks are
+sketches: where they differ from the code, the code is right.
+
+## Commands
+
+Tools come from the Nix dev shell. Outside it (no direnv), prefix commands with
+`nix develop --command`.
+
+- `just check`: formatting, clippy with warnings denied, tests, shellcheck. Must pass before a commit.
+- `just fmt`: format the Rust and Nix files.
+- `just test -p gallica-core pause`: arguments go to `cargo test --workspace`.
+- `just tui info <ark>`, `just gui`: run the applications. These contact the real BnF servers.
+
+`just release` publishes a GitHub release. Never run it unless asked;
+`just release-dry-run` only builds.
+
+## Never load the BnF servers
+
+- Tests must not touch the network. Use `wiremock` and point the client at it
+  with `base_url`.
+- Do not run `info`, `plan`, `download` or the `inspect` example against the
+  real service to check a change unless asked.
+- Do not raise or bypass the default quotas, throttling or retry policy. The
+  limits in `Quotas::bnf()` are the ones the BnF publishes. `Quotas::unlimited()`
+  is for mock servers.
+- A new endpoint needs the right `QuotaClass`, and a new class if the BnF gives
+  it its own limit.
+
+## Architecture
+
+`gallica` (SDK) ← `gallica-core` (application logic) ← `gallica-tui` (binary
+`gallica`: headless commands and terminal UI) and `gallica-gui`.
+
+- Front ends depend on `gallica-core` only. They use SDK types through its
+  `gallica_core::gallica` re-export and never make SDK calls.
+- `App::update(Action)` and `App::apply(Event)` are state transitions without
+  I/O that return `Command`s. `Engine` executes those and sends `Event`s back.
+  I/O belongs in the engine.
+- Behaviour goes in the core, so that all front ends get it. Front ends draw
+  `AppState` and emit `Action`s. A new user-facing option usually needs the
+  settings, the headless flags, the TUI and the GUI.
+- Log through `tracing`, or `App::log` for messages meant for the user. During a run, direct
+  printing corrupts the terminal UI and the progress bars.
+
+Behaviour to preserve:
+
+- Re-running a target resumes it: existing images are skipped, and an issue with
+  a matching `done.json` costs no request. Changing the output layout or
+  `done.json` breaks this for existing downloads.
+- HTTP 403 means blocked and stops the run. 429 is a quota and is retried.
+- Headless exit codes: 0 success, 1 some items failed, 2 bad arguments, 3 blocked.
+
+## Tests
+
+- Unit tests sit beside the code; integration tests are in `crates/*/tests`.
+- `crates/gallica/tests/fixtures` has three sets: `gateway/` (saved from the
+  current API, `openapi.bnf.fr`), `real/` (saved from `gallica.bnf.fr` before
+  the migration) and the top-level files (written from the documentation). Do
+  not edit the saved answers to make a test pass.
+- The core and TUI tests read the SDK's fixtures by relative path.
+  `nix/crate2nix.nix` copies them in for `nix flake check`; update it if another
+  crate needs them.
+- The TUI is tested with ratatui's `TestBackend`. The GUI has almost no tests:
+  say so when a GUI change has not been checked by eye.
+
+## Dependencies and packaging
+
+- Declare dependency versions in the root `[workspace.dependencies]` and use
+  `.workspace = true` in the crates. The release version is the workspace
+  `version`.
+- Nix flakes only see files known to git: `git add` new files before `nix build`.
+- Libraries loaded at run time (GL, Wayland, X11, dbus) are listed in
+  `nix/libs.nix`. A GUI dependency that loads another one needs it there.
+- The binaries also ship for Windows and macOS, so avoid Linux-only code
+  without a fallback.

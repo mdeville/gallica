@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use gallica_core::{Action, AppState, Phase, VariantSpec};
+use gallica_core::{Action, AppState, Confirm, Phase, VariantSpec, format};
 
-use super::state::{Confirm, Edit, Field, Focus, SettingsRow, UiState};
+use super::state::{Edit, Field, Focus, SettingsRow, UiState};
 
 /// Translates a key press into actions, updating the UI state.
 pub fn handle_key(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action> {
@@ -14,10 +14,10 @@ pub fn handle_key(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action
         return vec![];
     }
     if let Some(confirm) = ui.confirm {
-        return handle_confirm(key, confirm, ui, app);
+        return handle_confirm(key, confirm, ui);
     }
     if ui.edit.is_some() {
-        return handle_edit(key, ui, app);
+        return handle_edit(key, ui);
     }
 
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -134,20 +134,11 @@ fn start(ui: &mut UiState, app: &AppState) -> Vec<Action> {
     }
 }
 
-fn handle_confirm(
-    key: KeyEvent,
-    confirm: Confirm,
-    ui: &mut UiState,
-    _app: &AppState,
-) -> Vec<Action> {
+fn handle_confirm(key: KeyEvent, confirm: Confirm, ui: &mut UiState) -> Vec<Action> {
     match key.code {
         KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
             ui.confirm = None;
-            match confirm {
-                Confirm::StartFullRes => vec![Action::Start],
-                Confirm::QuitRunning => vec![Action::Quit],
-                Confirm::Cancel => vec![Action::Cancel],
-            }
+            vec![confirm.action()]
         }
         KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
             ui.confirm = None;
@@ -157,7 +148,7 @@ fn handle_confirm(
     }
 }
 
-fn handle_edit(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action> {
+fn handle_edit(key: KeyEvent, ui: &mut UiState) -> Vec<Action> {
     let Some(edit) = ui.edit.as_mut() else {
         return vec![];
     };
@@ -168,7 +159,7 @@ fn handle_edit(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action> {
         }
         KeyCode::Enter => {
             let edit = ui.edit.take().expect("checked above");
-            commit_edit(edit, ui, app)
+            commit_edit(edit, ui)
         }
         KeyCode::Backspace => {
             edit.backspace();
@@ -206,7 +197,7 @@ fn handle_edit(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action> {
     }
 }
 
-fn commit_edit(edit: Edit, ui: &mut UiState, app: &AppState) -> Vec<Action> {
+fn commit_edit(edit: Edit, ui: &mut UiState) -> Vec<Action> {
     let text = edit.text.trim().to_string();
     match edit.field {
         Field::Target => {
@@ -215,19 +206,14 @@ fn commit_edit(edit: Edit, ui: &mut UiState, app: &AppState) -> Vec<Action> {
             }
             vec![Action::SetInput(text), Action::Resolve]
         }
-        Field::Years => {
-            if text.is_empty() {
-                return vec![Action::SetYears(None)];
+        Field::Years => match format::parse_years(&text) {
+            Ok(years) => vec![Action::SetYears(years)],
+            Err(_) => {
+                // Keep editing on invalid input.
+                ui.edit = Some(Edit::new(Field::Years, edit.text));
+                vec![]
             }
-            match parse_years(&text) {
-                Some(range) => vec![Action::SetYears(Some(range))],
-                None => {
-                    // Keep editing on invalid input.
-                    ui.edit = Some(Edit::new(Field::Years, edit.text));
-                    vec![]
-                }
-            }
-        }
+        },
         Field::MaxIssues => {
             if text.is_empty() {
                 return vec![Action::SetMaxIssues(None)];
@@ -250,7 +236,6 @@ fn commit_edit(edit: Edit, ui: &mut UiState, app: &AppState) -> Vec<Action> {
         Field::Width => match text.parse::<u32>() {
             Ok(w) if w > 0 => vec![Action::SetVariant(VariantSpec::Width(w))],
             _ => {
-                let _ = app;
                 ui.edit = Some(Edit::new(Field::Width, edit.text));
                 vec![]
             }
@@ -273,17 +258,7 @@ fn handle_settings_key(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<A
         KeyCode::Right | KeyCode::Char('l') => cycle_variant_if_selected(ui, app, 1),
         KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Char('e') => match ui.settings_row() {
             SettingsRow::Years => {
-                let text = app
-                    .settings
-                    .years
-                    .map(|(a, b)| {
-                        if a == b {
-                            a.to_string()
-                        } else {
-                            format!("{a}-{b}")
-                        }
-                    })
-                    .unwrap_or_default();
+                let text = app.settings.years.map(format::years).unwrap_or_default();
                 ui.edit = Some(Edit::new(Field::Years, text));
                 vec![]
             }
@@ -341,16 +316,6 @@ fn cycle_variant_if_selected(ui: &UiState, app: &AppState, direction: i32) -> Ve
     vec![Action::SetVariant(choices[next])]
 }
 
-fn parse_years(s: &str) -> Option<(u16, u16)> {
-    let (a, b) = match s.split_once('-') {
-        Some((a, b)) => (a.trim(), b.trim()),
-        None => (s, s),
-    };
-    let a: u16 = a.parse().ok()?;
-    let b: u16 = b.parse().ok()?;
-    Some(if a <= b { (a, b) } else { (b, a) })
-}
-
 fn expand_home(path: &str) -> String {
     if let Some(rest) = path.strip_prefix("~/")
         && let Some(home) = directories_home()
@@ -367,7 +332,7 @@ fn directories_home() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gallica_core::gallica::{Ark, QuotaClass};
+    use gallica_core::gallica::QuotaClass;
     use gallica_core::{Estimate, Plan, Settings};
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -380,7 +345,7 @@ mod tests {
                 contact: Some("me@example.org".into()),
                 ..Settings::default()
             },
-            plan: Some(Plan {
+            plan: Some(std::sync::Arc::new(Plan {
                 items: vec![],
                 estimate: Estimate {
                     items: 0,
@@ -393,7 +358,7 @@ mod tests {
                     minimum: None,
                     bytes_guess: 0,
                 },
-            }),
+            })),
             run: gallica_core::Run {
                 phase: Phase::Ready,
                 ..Default::default()
@@ -487,6 +452,5 @@ mod tests {
             handle_key(key(KeyCode::Char('p')), &mut ui, &app),
             vec![Action::Pause]
         );
-        let _ = Ark::new("x");
     }
 }

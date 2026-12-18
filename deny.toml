@@ -1,0 +1,30 @@
+# Checked by `just deny` and in CI: https://embarkstudios.github.io/cargo-deny/
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+allow = [
+  "Apache-2.0",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0", # webpki-roots
+  "ISC",
+  "MIT",
+  "MPL-2.0", # option-ext, unmodified
+  "OFL-1.1", # the fonts of egui
+  "Ubuntu-font-1.0", # the fonts of egui
+  "Unicode-3.0",
+  "Zlib",
+]
+
+[bans]
+# Several versions of a crate come from the GUI's dependencies.
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -7,7 +7,7 @@ use futures::StreamExt;
 use tokio::io::AsyncWriteExt;
 use url::Url;
 
-use crate::client::Client;
+use crate::client::{Client, Failure, check_not_html};
 use crate::error::{Error, Result};
 use crate::quota::{BandwidthLimiter, QuotaClass};
 
@@ -20,7 +20,8 @@ pub struct DownloadOptions {
     /// Overwrite an existing file. When `false` (the default) an existing
     /// non-empty file is left alone and the download is reported as skipped.
     pub overwrite: bool,
-    /// Called as bytes arrive.
+    /// Called as bytes arrive. Starts again from zero when a dropped
+    /// connection is retried.
     pub progress: Option<ProgressFn>,
 }
 
@@ -112,51 +113,69 @@ impl Client {
         }
 
         let _permit = self.download_permit().await;
-        let resp = self.get_classed(url.clone(), class).await?;
-        crate::iiif::check_image_content_type(&resp, &url)?;
+        let mut retry = self.retries(&url, class);
+        loop {
+            match self.try_download(&url, &path, options, class).await {
+                Ok(outcome) => return Ok(outcome),
+                Err(e) => retry.after(e).await?,
+            }
+        }
+    }
+
+    async fn try_download(
+        &self,
+        url: &Url,
+        path: &Path,
+        options: &DownloadOptions,
+        class: QuotaClass,
+    ) -> std::result::Result<DownloadOutcome, Failure> {
+        let resp = self.send(url, class, None).await?;
+        check_not_html(&resp, url)?;
         let content_type = resp
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let total = resp.content_length();
 
-        let tmp = temp_path(&path);
-        let result = write_stream(
+        let tmp = TempFile(temp_path(path));
+        let bytes = write_stream(
             resp,
-            &tmp,
-            total,
+            url,
+            &tmp.0,
             options.progress.as_ref(),
             self.bandwidth_limiter(class),
         )
-        .await;
-        match result {
-            Ok(bytes) => {
-                tokio::fs::rename(&tmp, &path)
-                    .await
-                    .map_err(|e| Error::io(Some(path.clone()), e))?;
-                Ok(DownloadOutcome {
-                    path,
-                    bytes,
-                    skipped: false,
-                    content_type,
-                })
-            }
-            Err(e) => {
-                let _ = tokio::fs::remove_file(&tmp).await;
-                Err(e)
-            }
-        }
+        .await?;
+        tokio::fs::rename(&tmp.0, path)
+            .await
+            .map_err(|e| Error::io(Some(path.to_path_buf()), e))?;
+        Ok(DownloadOutcome {
+            path: path.to_path_buf(),
+            bytes,
+            skipped: false,
+            content_type,
+        })
+    }
+}
+
+/// Removes the partial file when the download fails or is dropped. Once the
+/// file is renamed into place there is nothing left to remove.
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
 async fn write_stream(
     resp: reqwest::Response,
+    url: &Url,
     tmp: &Path,
-    total: Option<u64>,
     progress: Option<&ProgressFn>,
     bandwidth: Option<&BandwidthLimiter>,
 ) -> Result<u64> {
+    let total = resp.content_length();
     let mut file = tokio::fs::File::create(tmp)
         .await
         .map_err(|e| Error::io(Some(tmp.to_path_buf()), e))?;
@@ -178,13 +197,13 @@ async fn write_stream(
     file.flush()
         .await
         .map_err(|e| Error::io(Some(tmp.to_path_buf()), e))?;
-    if let Some(t) = total
-        && written != t
+    if let Some(expected) = total
+        && written != expected
     {
-        return Err(Error::Http {
-            url: String::new(),
-            status: 0,
-            body: Some(format!("truncated download: got {written} of {t} bytes")),
+        return Err(Error::Truncated {
+            url: url.to_string(),
+            received: written,
+            expected,
         });
     }
     Ok(written)

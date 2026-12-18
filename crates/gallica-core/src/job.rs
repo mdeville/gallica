@@ -2,12 +2,14 @@
 //! and completion markers.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gallica::Ark;
 use gallica::document::{OaiRecord, Pagination};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use crate::files::write_atomic;
 use crate::settings::{Settings, VariantSpec};
 use crate::state::{Plan, Resolved};
 
@@ -23,10 +25,11 @@ pub struct JobFile {
     pub input: String,
     /// What it resolved to.
     pub resolved: Resolved,
-    /// Settings of the run.
+    /// Settings of the run, without the personal ones (see
+    /// [`Settings::for_job`]).
     pub settings: Settings,
     /// The plan.
-    pub plan: Plan,
+    pub plan: Arc<Plan>,
     /// Unix time of the save.
     pub saved_at: u64,
 }
@@ -40,6 +43,10 @@ pub struct ItemMetadata {
     pub record: OaiRecord,
     /// The page list.
     pub pagination: Pagination,
+    /// Variant of the images in the folder, complete or not. Missing from the
+    /// files of older versions.
+    #[serde(default)]
+    pub variant: Option<VariantSpec>,
 }
 
 /// Per-item completion marker.
@@ -81,9 +88,7 @@ pub fn now_unix() -> u64 {
 /// Writes a value as pretty JSON, atomically.
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
-    let tmp = path.with_extension("json.part");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
+    write_atomic(path, &text)
 }
 
 /// Reads a JSON file.

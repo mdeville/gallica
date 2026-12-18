@@ -1,0 +1,94 @@
+---
+source: crates/gallica/tests/snapshots.rs
+expression: "document::parse_oai_record(&fixture(\"oairecord.xml\")).unwrap()"
+---
+OaiRecord {
+    identifier: Some(
+        "oai:bnf.fr:gallica/ark:/12148/bpt6k961287k",
+    ),
+    datestamp: Some(
+        "2021-05-25",
+    ),
+    set_specs: [
+        "gallica:typedoc:periodiques:fascicules",
+    ],
+    dc: DublinCore {
+        titles: [
+            "Les Belles images",
+        ],
+        creators: [],
+        contributors: [],
+        publishers: [
+            "A. Fayard (Paris)",
+        ],
+        dates: [
+            "1923-08-16",
+        ],
+        descriptions: [
+            "16 août 1923",
+            "1923/08/16 (N987).",
+        ],
+        formats: [
+            "Nombre total de vues :  11090",
+        ],
+        identifiers: [
+            "https://gallica.bnf.fr/ark:/12148/bpt6k961287k",
+        ],
+        languages: [
+            "fre",
+        ],
+        relations: [
+            "Notice du catalogue : http://catalogue.bnf.fr/ark:/12148/cb327110547",
+            "http://gallica.bnf.fr/ark:/12148/cb327110547/date",
+        ],
+        rights: [
+            "domaine public",
+            "public domain",
+        ],
+        sources: [
+            "Bibliothèque nationale de France, département Droit, économie, politique, JO-55958",
+        ],
+        subjects: [],
+        types: [
+            "texte",
+            "text",
+            "publication en série imprimée",
+            "printed serial",
+        ],
+        coverage: [],
+        other: [],
+    },
+    typedoc: Some(
+        "fascicule",
+    ),
+    ocr_quality: Some(
+        87.43,
+    ),
+    provenance: Some(
+        "bnf.fr",
+    ),
+    source: Some(
+        "Bibliothèque nationale de France, département Droit, économie, politique, JO-55958",
+    ),
+    title: Some(
+        "Les Belles images",
+    ),
+    date: Some(
+        "1923-08-16",
+    ),
+    nb_issue: Some(
+        1,
+    ),
+    mode_indexation: Some(
+        "text",
+    ),
+    sdewey: None,
+    first_indexation_date: Some(
+        "12/03/2013",
+    ),
+    visibility_rights: Some(
+        "all",
+    ),
+    sounds: [],
+    video: None,
+}

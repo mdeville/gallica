@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
-use gallica_core::{Settings, VariantSpec, Verbosity};
+use gallica_core::{Settings, VariantSpec, Verbosity, format};
 
 /// Bulk downloader for Gallica, the digital library of the BnF.
 #[derive(Debug, Parser)]
@@ -150,24 +150,16 @@ pub enum Command {
 }
 
 fn parse_years(s: &str) -> Result<(u16, u16), String> {
-    let s = s.trim();
-    let (a, b) = match s.split_once('-') {
-        Some((a, b)) => (a.trim(), b.trim()),
-        None => (s, s),
-    };
-    let a: u16 = a.parse().map_err(|_| format!("invalid year {a:?}"))?;
-    let b: u16 = b.parse().map_err(|_| format!("invalid year {b:?}"))?;
-    Ok(if a <= b { (a, b) } else { (b, a) })
+    format::parse_years(s)?.ok_or_else(|| "expected a year or a range of years".into())
 }
 
-/// Loads the settings file and applies the overrides.
-pub fn load_settings(cli: &Cli) -> Result<Settings, String> {
-    let mut settings = match &cli.config {
-        Some(path) => Settings::load_from(path).map_err(|e| e.to_string())?,
-        None => Settings::load().map_err(|e| e.to_string())?,
-    };
+/// Loads the settings file and applies the environment and the overrides.
+/// Returns the settings in force, then those of the file alone.
+pub fn load_settings(cli: &Cli) -> Result<(Settings, Settings), String> {
+    let (mut settings, saved) =
+        Settings::load_both(cli.config.as_deref()).map_err(|e| e.to_string())?;
     cli.overrides.apply(&mut settings);
-    Ok(settings)
+    Ok((settings, saved))
 }
 
 #[cfg(test)]

@@ -1,0 +1,25 @@
+---
+source: crates/gallica/tests/snapshots.rs
+expression: info
+---
+ImageInfo {
+    id: "https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k961287k/f1",
+    width: 4318,
+    height: 6085,
+    max_width: Some(
+        4318,
+    ),
+    max_height: Some(
+        6085,
+    ),
+    max_area: Some(
+        26275030,
+    ),
+    preferred_formats: [
+        "webp",
+        "jpg",
+    ],
+    sizes: [],
+    tiles: [],
+    profile: String("level2"),
+}

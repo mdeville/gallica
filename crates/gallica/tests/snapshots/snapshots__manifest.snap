@@ -1,0 +1,108 @@
+---
+source: crates/gallica/tests/snapshots.rs
+expression: manifest
+---
+Manifest {
+    id: "https://openapi.bnf.fr/presentation/iiif/gallica/1.0.0/presentation/v3/ark:/12148/bpt6k961287k/manifest.json",
+    label: Some(
+        "BnF, département Droit, économie, politique, JO-55958",
+    ),
+    metadata: [
+        (
+            "Langue",
+            "Français",
+        ),
+        (
+            "Dépôt",
+            "Bibliothèque nationale de France",
+        ),
+        (
+            "Numérisation par",
+            "Bibliothèque nationale de France",
+        ),
+        (
+            "Source images",
+            "https://gallica.bnf.fr/ark:/12148/bpt6k961287k",
+        ),
+        (
+            "Source métadonnées",
+            "http://oai.bnf.fr/oai2/OAIHandler?verb=GetRecord&metadataPrefix=oai_dc&identifier=oai:bnf.fr:gallica/ark:/12148/bpt6k961287k",
+        ),
+        (
+            "Titre",
+            "Les Belles images",
+        ),
+        (
+            "Relation",
+            "Notice du catalogue : http://catalogue.bnf.fr/ark:/12148/cb327110547; http://gallica.bnf.fr/ark:/12148/cb327110547/date",
+        ),
+        (
+            "Cote",
+            "Bibliothèque nationale de France, département Droit, économie, politique, JO-55958",
+        ),
+        (
+            "Format",
+            "Nombre total de vues : 11090",
+        ),
+        (
+            "Type",
+            "texte; publication en série imprimée",
+        ),
+        (
+            "Description",
+            "16 août 1923; 1923/08/16 (N987).",
+        ),
+        (
+            "Editeur",
+            "A. Fayard (Paris)",
+        ),
+        (
+            "Date",
+            "1923-08-16",
+        ),
+        (
+            "Date de mise en ligne",
+            "2013/03/12",
+        ),
+        (
+            "Taux OCR",
+            "87.43 %",
+        ),
+    ],
+    summary: Some(
+        "Les Belles images",
+    ),
+    attribution: Some(
+        "Bibliothèque nationale de France, département Droit, économie, politique, JO-55958",
+    ),
+    license: Some(
+        "http://rightsstatements.org/vocab/NoC-NC/1.0/",
+    ),
+    thumbnail: Some(
+        "https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k961287k/f1/full/,120/0/default.webp",
+    ),
+    canvases: [
+        Canvas {
+            view: 1,
+            id: "https://openapi.bnf.fr/presentation/iiif/gallica/1.0.0/presentation/v3/ark:/12148/bpt6k961287k/f1/canvas",
+            label: Some(
+                "NP",
+            ),
+            width: Some(
+                4318,
+            ),
+            height: Some(
+                6085,
+            ),
+            service_id: Some(
+                "https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k961287k/f1",
+            ),
+            image_url: Some(
+                "https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k961287k/f1/full/max/0/default.webp",
+            ),
+            thumbnail: Some(
+                "https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/bpt6k961287k/f1/full/,120/0/default.webp",
+            ),
+        },
+    ],
+}

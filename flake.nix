@@ -73,6 +73,7 @@
               toolchain
               pkgs.cargo-watch
               pkgs.cargo-nextest
+              pkgs.cargo-deny
               pkgs.just
               pkgs.just-lsp
               # scripts/release.sh

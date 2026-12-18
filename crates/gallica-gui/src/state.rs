@@ -3,31 +3,12 @@
 use std::path::PathBuf;
 use std::sync::mpsc;
 
-use gallica_core::{AppState, VariantSpec};
+use gallica_core::{AppState, Confirm, VariantSpec, format};
 
-/// A yes/no question.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Confirm {
-    /// Start a full resolution run.
-    StartFullRes,
-    /// Quit while a run is active.
-    QuitRunning,
-    /// Cancel the run.
-    Cancel,
-}
+use crate::thumbs::Thumbnails;
 
-impl Confirm {
-    /// The question.
-    pub fn message(self) -> &'static str {
-        match self {
-            Confirm::StartFullRes => {
-                "The largest images are limited to 15 MB per minute by the BnF, about 10 pages. The estimate in Details applies. Start anyway?"
-            }
-            Confirm::QuitRunning => "A run is in progress. Quit and cancel it?",
-            Confirm::Cancel => "Cancel the run after the current views?",
-        }
-    }
-}
+/// Width suggested for the `width:<px>` variant.
+const DEFAULT_WIDTH: u32 = 1000;
 
 /// Text buffers mirrored from the settings while they are edited.
 #[derive(Debug, Default)]
@@ -44,8 +25,6 @@ pub struct Buffers {
     pub contact: String,
     /// Width for the `width:<px>` variant.
     pub width: String,
-    /// Which fixed variant choice is selected.
-    pub variant: VariantSpec,
 }
 
 impl Buffers {
@@ -53,17 +32,7 @@ impl Buffers {
     /// the text fields, e.g. a loaded job).
     pub fn sync_from(&mut self, app: &AppState) {
         self.target = app.target.input.clone();
-        self.years = app
-            .settings
-            .years
-            .map(|(a, b)| {
-                if a == b {
-                    a.to_string()
-                } else {
-                    format!("{a}-{b}")
-                }
-            })
-            .unwrap_or_default();
+        self.years = app.settings.years.map(format::years).unwrap_or_default();
         self.max_issues = app
             .settings
             .max_issues
@@ -71,11 +40,27 @@ impl Buffers {
             .unwrap_or_default();
         self.output_dir = app.settings.output_dir.display().to_string();
         self.contact = app.settings.contact.clone().unwrap_or_default();
-        self.variant = app.settings.variant;
         if let VariantSpec::Width(w) = app.settings.variant {
             self.width = w.to_string();
         } else if self.width.is_empty() {
-            self.width = "1000".into();
+            self.width = DEFAULT_WIDTH.to_string();
+        }
+    }
+
+    /// The variant for the width typed, or an error message and the field
+    /// back to a valid value.
+    pub fn take_width(&mut self, current: VariantSpec) -> Result<VariantSpec, String> {
+        let text = self.width.trim().to_string();
+        match text.parse::<u32>() {
+            Ok(w) if w > 0 => Ok(VariantSpec::Width(w)),
+            _ => {
+                let width = match current {
+                    VariantSpec::Width(w) => w,
+                    _ => DEFAULT_WIDTH,
+                };
+                self.width = width.to_string();
+                Err(format!("invalid width {text:?}"))
+            }
         }
     }
 }
@@ -97,23 +82,8 @@ pub struct GuiState {
     pub folder_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
     /// Result channel of a job file picker in progress.
     pub job_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
-    /// Set once buffers have been initialised from the state.
-    pub synced: bool,
-}
-
-/// Parses `1921-1925` or `1921`.
-pub fn parse_years(s: &str) -> Result<Option<(u16, u16)>, String> {
-    let s = s.trim();
-    if s.is_empty() {
-        return Ok(None);
-    }
-    let (a, b) = match s.split_once('-') {
-        Some((a, b)) => (a.trim(), b.trim()),
-        None => (s, s),
-    };
-    let a: u16 = a.parse().map_err(|_| format!("invalid year {a:?}"))?;
-    let b: u16 = b.parse().map_err(|_| format!("invalid year {b:?}"))?;
-    Ok(Some(if a <= b { (a, b) } else { (b, a) }))
+    /// Previews of the images of the selected item.
+    pub thumbnails: Thumbnails,
 }
 
 #[cfg(test)]
@@ -121,10 +91,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn years() {
-        assert_eq!(parse_years("").unwrap(), None);
-        assert_eq!(parse_years("1925-1921").unwrap(), Some((1921, 1925)));
-        assert_eq!(parse_years(" 1921 ").unwrap(), Some((1921, 1921)));
-        assert!(parse_years("x").is_err());
+    fn width_is_read_or_restored() {
+        let mut b = Buffers {
+            width: " 1200 ".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            b.take_width(VariantSpec::HighRes),
+            Ok(VariantSpec::Width(1200))
+        );
+        b.width.clear();
+        assert!(b.take_width(VariantSpec::Width(800)).is_err());
+        assert_eq!(b.width, "800");
+        b.width = "0".into();
+        assert!(b.take_width(VariantSpec::HighRes).is_err());
+        assert_eq!(b.width, "1000");
     }
 }

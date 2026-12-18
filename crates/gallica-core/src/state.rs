@@ -1,11 +1,13 @@
 //! The application state: everything a front end needs to draw.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gallica::document::Date;
 use gallica::{Ark, QuotaClass};
 use serde::{Deserialize, Serialize};
 
+use crate::format;
 use crate::settings::Settings;
 
 /// Index of an item in the plan.
@@ -19,7 +21,7 @@ pub struct AppState {
     /// Current settings.
     pub settings: Settings,
     /// What a run would download, once planned.
-    pub plan: Option<Plan>,
+    pub plan: Option<Arc<Plan>>,
     /// The current or last run.
     pub run: Run,
     /// Set once the user asked to quit.
@@ -195,10 +197,37 @@ pub struct Run {
     pub phase: Phase,
     /// One entry per plan item.
     pub items: Vec<ItemState>,
+    /// The item being downloaded.
+    pub current: Option<ItemId>,
     /// Counters.
     pub progress: Progress,
     /// Set when the user asked to cancel the current run.
     pub cancel_requested: bool,
+}
+
+impl Run {
+    /// The phase and the counters on one line, parts separated by `sep`.
+    pub fn status_line(&self, sep: &str) -> String {
+        let p = &self.progress;
+        let mut parts = vec![self.phase.label().to_string()];
+        if p.items_total > 0 {
+            parts.push(format!("{}/{} items", p.items_done, p.items_total));
+            parts.push(match p.views_total {
+                Some(total) => format!("{}/{total} views", p.views_done),
+                None => format!("{}/? views", p.views_done),
+            });
+            parts.push(format::bytes(p.bytes));
+            if self.phase.is_active() {
+                parts.extend(p.pace());
+            } else if p.finished_at.is_some() {
+                parts.push(format!("in {}", format::duration(p.elapsed())));
+            }
+            if p.failed_items > 0 {
+                parts.push(format!("{} failed", p.failed_items));
+            }
+        }
+        parts.join(sep)
+    }
 }
 
 /// Phase of the application.
@@ -297,6 +326,8 @@ pub struct Progress {
     pub items_total: usize,
     /// Views fetched or skipped.
     pub views_done: u64,
+    /// Views fetched by this run, leaving out those already there.
+    pub views_fetched: u64,
     /// Total views, refined as page lists arrive.
     pub views_total: Option<u64>,
     /// Bytes written.
@@ -342,15 +373,43 @@ impl Progress {
         }
     }
 
-    /// Estimated remaining time, from the observed pace.
+    /// Estimated remaining time, from the pace of the views fetched: those
+    /// skipped take no time and say nothing about the others.
     pub fn eta(&self) -> Option<Duration> {
         let total = self.views_total?;
-        if self.views_done == 0 || self.finished_at.is_some() {
+        if self.views_fetched == 0 || self.finished_at.is_some() {
             return None;
         }
         let remaining = total.saturating_sub(self.views_done);
-        let per_view = self.elapsed().as_secs_f64() / self.views_done as f64;
+        let per_view = self.elapsed().as_secs_f64() / self.views_fetched as f64;
         Some(Duration::from_secs_f64(per_view * remaining as f64))
+    }
+
+    /// The rate, the remaining time and the quota wait, in words.
+    pub fn pace(&self) -> Vec<String> {
+        let mut parts = vec![format::rate(self.rate())];
+        if let Some(eta) = self.eta() {
+            parts.push(format!("ETA {}", format::duration(eta)));
+        }
+        if let Some((class, left)) = self.current_quota_wait() {
+            parts.push(format!("quota {class:?} {}", format::duration(left)));
+        }
+        parts
+    }
+
+    /// What the run did, in words.
+    pub fn summary(&self) -> String {
+        let mut s = format!(
+            "{} items, {} views, {} in {}",
+            self.items_done,
+            self.views_done,
+            format::bytes(self.bytes),
+            format::duration(self.elapsed()),
+        );
+        if self.failed_items > 0 {
+            s.push_str(&format!(", {} failed", self.failed_items));
+        }
+        s
     }
 
     /// The quota wait still in progress, if any.

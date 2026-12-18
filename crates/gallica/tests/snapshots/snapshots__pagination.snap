@@ -1,0 +1,149 @@
+---
+source: crates/gallica/tests/snapshots.rs
+expression: "document::parse_pagination(&fixture(\"pagination.xml\")).unwrap()"
+---
+Pagination {
+    first_displayed_page: Some(
+        1,
+    ),
+    has_toc: false,
+    toc_location: None,
+    has_content: true,
+    id_upn: Some(
+        "bpt6k961287k",
+    ),
+    nb_vue_images: Some(
+        8,
+    ),
+    nb_vue_audio: None,
+    pages: [
+        Page {
+            order: 1,
+            label: Some(
+                "NP",
+            ),
+            pagination_type: Some(
+                "N",
+            ),
+            legend: None,
+            width: Some(
+                4318,
+            ),
+            height: Some(
+                6085,
+            ),
+        },
+        Page {
+            order: 2,
+            label: Some(
+                "2",
+            ),
+            pagination_type: Some(
+                "A",
+            ),
+            legend: None,
+            width: Some(
+                4153,
+            ),
+            height: Some(
+                6033,
+            ),
+        },
+        Page {
+            order: 3,
+            label: Some(
+                "3",
+            ),
+            pagination_type: Some(
+                "A",
+            ),
+            legend: None,
+            width: Some(
+                4162,
+            ),
+            height: Some(
+                6034,
+            ),
+        },
+        Page {
+            order: 4,
+            label: Some(
+                "4",
+            ),
+            pagination_type: Some(
+                "A",
+            ),
+            legend: None,
+            width: Some(
+                4162,
+            ),
+            height: Some(
+                6033,
+            ),
+        },
+        Page {
+            order: 5,
+            label: Some(
+                "5",
+            ),
+            pagination_type: Some(
+                "A",
+            ),
+            legend: None,
+            width: Some(
+                4162,
+            ),
+            height: Some(
+                6034,
+            ),
+        },
+        Page {
+            order: 6,
+            label: Some(
+                "6",
+            ),
+            pagination_type: Some(
+                "A",
+            ),
+            legend: None,
+            width: Some(
+                4153,
+            ),
+            height: Some(
+                6033,
+            ),
+        },
+        Page {
+            order: 7,
+            label: Some(
+                "7",
+            ),
+            pagination_type: Some(
+                "A",
+            ),
+            legend: None,
+            width: Some(
+                4024,
+            ),
+            height: Some(
+                5968,
+            ),
+        },
+        Page {
+            order: 8,
+            label: Some(
+                "8",
+            ),
+            pagination_type: Some(
+                "A",
+            ),
+            legend: None,
+            width: Some(
+                4162,
+            ),
+            height: Some(
+                6033,
+            ),
+        },
+    ],
+}

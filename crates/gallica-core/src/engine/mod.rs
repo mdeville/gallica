@@ -1,0 +1,256 @@
+//! Executes commands against the SDK and reports events.
+
+mod query;
+mod run;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gallica::{Client, Error as SdkError};
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+use crate::format;
+use crate::job::{self, JobFile};
+use crate::log::LogLevel;
+use crate::messages::{Command, Event, Failure};
+use crate::settings::Settings;
+use query::IssueCache;
+
+/// Sender half of the event channel.
+pub type EventSender = mpsc::UnboundedSender<Event>;
+/// Receiver half of the event channel.
+pub type EventReceiver = mpsc::UnboundedReceiver<Event>;
+
+/// Creates the event channel.
+pub fn channel() -> (EventSender, EventReceiver) {
+    mpsc::unbounded_channel()
+}
+
+/// Runs commands on a tokio runtime and reports through the event channel.
+pub struct Engine {
+    client: Client,
+    tx: EventSender,
+    handle: tokio::runtime::Handle,
+    pause: watch::Sender<bool>,
+    cancel: CancellationToken,
+    run: Option<JoinHandle<()>>,
+    /// The resolution or the planning in progress.
+    query: Option<JoinHandle<()>>,
+    /// The latest save, which waits for the ones before.
+    save: Option<JoinHandle<()>>,
+    issues: IssueCache,
+    config_path: Option<PathBuf>,
+}
+
+impl Engine {
+    /// Builds an engine from the settings. `handle` is the runtime work is
+    /// spawned on.
+    pub fn new(
+        settings: &Settings,
+        tx: EventSender,
+        handle: tokio::runtime::Handle,
+    ) -> Result<Engine, SdkError> {
+        let hook_tx = tx.clone();
+        let client = settings
+            .client_builder()?
+            .on_quota_wait(move |class, wait| {
+                let _ = hook_tx.send(Event::QuotaWait { class, wait });
+            })
+            .build()?;
+        Ok(Engine {
+            client,
+            tx,
+            handle,
+            pause: watch::channel(false).0,
+            cancel: CancellationToken::new(),
+            run: None,
+            query: None,
+            save: None,
+            issues: IssueCache::default(),
+            config_path: None,
+        })
+    }
+
+    /// Saves settings to this file instead of the platform config file.
+    pub fn with_config_path(mut self, path: Option<PathBuf>) -> Engine {
+        self.config_path = path;
+        self
+    }
+
+    /// The SDK client.
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
+    /// Executes one command. Never blocks.
+    pub fn execute(&mut self, command: Command) {
+        match command {
+            Command::Resolve { request, input } => {
+                // Resolving again is how to see the issues added since.
+                self.issues.clear();
+                let (client, issues) = (self.client.clone(), self.issues.clone());
+                self.query(async move {
+                    let result = query::resolve(&client, &issues, &input)
+                        .await
+                        .map_err(failure);
+                    Event::Resolved { request, result }
+                });
+            }
+            Command::BuildPlan {
+                request,
+                resolved,
+                settings,
+            } => {
+                let (client, issues) = (self.client.clone(), self.issues.clone());
+                let tx = self.tx.clone();
+                self.query(async move {
+                    let result = query::build_plan(&client, &issues, &tx, &resolved, &settings)
+                        .await
+                        .map_err(failure);
+                    Event::Planned { request, result }
+                });
+            }
+            Command::StartRun {
+                resolved,
+                plan,
+                settings,
+                only,
+            } => {
+                if let Some(previous) = self.run.take() {
+                    previous.abort();
+                }
+                self.cancel = CancellationToken::new();
+                let _ = self.pause.send(false);
+                let run = run::Run {
+                    client: self.client.clone(),
+                    tx: self.tx.clone(),
+                    pause: self.pause.subscribe(),
+                    cancel: self.cancel.clone(),
+                    resolved,
+                    plan,
+                    settings,
+                };
+                self.run = Some(self.handle.spawn(run.execute(only)));
+            }
+            Command::Pause => {
+                let _ = self.pause.send(true);
+            }
+            Command::Resume => {
+                let _ = self.pause.send(false);
+            }
+            Command::Cancel => self.cancel_run(),
+            Command::OpenJob { request, path } => self.query(async move {
+                let result = tokio::task::spawn_blocking(move || open_job(&path))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
+                Event::JobLoaded { request, result }
+            }),
+            Command::SetUserAgent(user_agent) => match self.client.with_user_agent(&user_agent) {
+                Ok(client) => self.client = client,
+                Err(e) => {
+                    let message = format!("The contact address cannot be sent: {e}");
+                    let _ = self.tx.send(Event::Log(LogLevel::Error, message));
+                }
+            },
+            Command::SaveSettings(settings) => self.save(settings),
+            Command::Quit => {
+                self.cancel_run();
+                self.stop_query();
+            }
+        }
+    }
+
+    /// `true` while a run task is alive.
+    pub fn is_running(&self) -> bool {
+        self.run.as_ref().is_some_and(|h| !h.is_finished())
+    }
+
+    /// Waits for the settings to be written. To call before the runtime
+    /// stops, which would drop a save not started yet.
+    pub async fn finish_saves(&mut self) {
+        if let Some(save) = self.save.take() {
+            let _ = save.await;
+        }
+    }
+
+    fn cancel_run(&self) {
+        self.cancel.cancel();
+        let _ = self.pause.send(false);
+    }
+
+    /// Spawns the only resolution or planning: the answer to the one before
+    /// would be ignored, so its requests are not worth making.
+    fn query(&mut self, answer: impl Future<Output = Event> + Send + 'static) {
+        self.stop_query();
+        let tx = self.tx.clone();
+        self.query = Some(self.handle.spawn(async move {
+            let _ = tx.send(answer.await);
+        }));
+    }
+
+    fn stop_query(&mut self) {
+        if let Some(previous) = self.query.take() {
+            previous.abort();
+        }
+    }
+
+    fn save(&mut self, settings: Settings) {
+        let tx = self.tx.clone();
+        let path = self.config_path.clone();
+        let previous = self.save.take();
+        self.save = Some(self.handle.spawn(async move {
+            if let Some(previous) = previous {
+                let _ = previous.await;
+            }
+            let result = tokio::task::spawn_blocking(move || match path {
+                Some(p) => settings.save_to(&p),
+                None => settings.save().map(|_| ()),
+            })
+            .await;
+            let error = match result {
+                Ok(Ok(())) => return,
+                Ok(Err(e)) => e.to_string(),
+                Err(e) => e.to_string(),
+            };
+            let _ = tx.send(Event::Log(
+                LogLevel::Warn,
+                format!("Settings not saved: {error}"),
+            ));
+        }));
+    }
+}
+
+fn open_job(path: &std::path::Path) -> Result<Box<JobFile>, String> {
+    let job: JobFile = job::read_json(path).map_err(|e| e.to_string())?;
+    if job.version != job::JOB_VERSION {
+        return Err(format!("unsupported job file version {}", job.version));
+    }
+    Ok(Box::new(job))
+}
+
+/// `true` for a hard refusal: the gateway denying access, or the bot
+/// challenge of `gallica.bnf.fr` on the addresses that remain there.
+pub fn is_blocked(e: &SdkError) -> bool {
+    e.status() == Some(403)
+}
+
+const BLOCKED: &str = "The BnF refused the request (HTTP 403): access is denied to this client, \
+    which is not a quota (those answer 429 and are waited out). Nothing more can be downloaded \
+    until the BnF allows it.";
+
+fn retry_later(wait: Duration) -> String {
+    format!(
+        "The BnF asks to wait {} before any other request. Start again after that: \
+         the download resumes where it stopped.",
+        format::duration(wait)
+    )
+}
+
+fn failure(e: SdkError) -> Failure {
+    Failure {
+        blocked: is_blocked(&e),
+        message: e.to_string(),
+    }
+}

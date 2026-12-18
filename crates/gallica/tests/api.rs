@@ -36,6 +36,7 @@ async fn client(server: &MockServer) -> Client {
             max_attempts: 3,
             initial_backoff: Duration::from_millis(10),
             max_backoff: Duration::from_millis(50),
+            ..RetryPolicy::default()
         })
         .build()
         .unwrap()
@@ -553,4 +554,128 @@ async fn download_view_with_variants() {
         .await
         .unwrap();
     assert_eq!(&bytes[..], b"\xFF\xD8full");
+}
+
+/// A server that announces 1000 bytes and drops the connection after a few,
+/// `failures` times, then answers properly. Returns its address and the
+/// number of requests received.
+async fn flaky_server(failures: u32) -> (String, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let hits = std::sync::Arc::new(AtomicU32::new(0));
+    let counter = hits.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let hit = counter.fetch_add(1, Ordering::SeqCst);
+            let _ = socket.read(&mut [0u8; 4096]).await;
+            let body = if hit < failures { 3 } else { 1000 };
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n\
+                        Content-Length: 1000\r\nConnection: close\r\n\r\n";
+            let _ = socket.write_all(head.as_bytes()).await;
+            let _ = socket.write_all(&vec![b'x'; body]).await;
+            let _ = socket.shutdown().await;
+        }
+    });
+    (url, hits)
+}
+
+#[tokio::test]
+async fn a_connection_dropped_mid_body_is_retried() {
+    use std::sync::atomic::Ordering;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f0001.jpg");
+    let client = |url: &str| {
+        Client::builder()
+            .base_url(url)
+            .unwrap()
+            .min_request_interval(Duration::ZERO)
+            .quotas(Quotas::unlimited())
+            .retry(RetryPolicy {
+                max_attempts: 3,
+                initial_backoff: Duration::from_millis(1),
+                ..RetryPolicy::default()
+            })
+            .build()
+            .unwrap()
+    };
+
+    let (url, hits) = flaky_server(2).await;
+    let c = client(&url);
+    let out = c
+        .download(c.url("x.jpg").unwrap(), &path, &DownloadOptions::new())
+        .await
+        .unwrap();
+    assert_eq!(out.bytes, 1000);
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+
+    // In memory too.
+    let (url, hits) = flaky_server(1).await;
+    let c = client(&url);
+    assert_eq!(c.get_bytes(c.url("x").unwrap()).await.unwrap().len(), 1000);
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+    // Giving up leaves no partial file.
+    let (url, _) = flaky_server(u32::MAX).await;
+    let c = client(&url);
+    let gone = dir.path().join("f0002.jpg");
+    let err = c
+        .download(c.url("x.jpg").unwrap(), &gone, &DownloadOptions::new())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::RetriesExhausted { attempts: 3, .. }),
+        "{err}"
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn a_long_retry_after_is_not_waited_out() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "86400"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = client(&server).await;
+    let err = c.get(c.url("x").unwrap()).await.unwrap_err();
+    assert!(
+        matches!(err, Error::RetryLater { status: 429, wait, .. } if wait.as_secs() == 86400),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn a_new_user_agent_keeps_the_quotas_used() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&server)
+        .await;
+    let c = Client::builder()
+        .base_url(server.uri())
+        .unwrap()
+        .min_request_interval(Duration::ZERO)
+        .quotas(Quotas {
+            requests_per_minute: Some(1),
+            ..Quotas::unlimited()
+        })
+        .build()
+        .unwrap();
+    let other = c.with_user_agent("other/1.0").unwrap();
+    other.get_text(other.url("x").unwrap()).await.unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests[0].headers["user-agent"], "other/1.0");
+    // The single slot is taken for both clients.
+    let second = c.get_text(c.url("x").unwrap());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), second)
+            .await
+            .is_err()
+    );
 }

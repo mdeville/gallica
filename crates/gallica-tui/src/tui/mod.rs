@@ -5,7 +5,7 @@ pub mod state;
 pub mod ui;
 
 use std::io::IsTerminal;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as TermEvent, EventStream, KeyEventKind};
 use futures::StreamExt;
@@ -16,14 +16,21 @@ use crate::EXIT_USAGE;
 use crate::cli::{Cli, load_settings};
 use state::UiState;
 
+/// The least time between two draws. Events come faster than that when a
+/// download resumes past thousands of finished items.
+const FRAME: Duration = Duration::from_millis(33);
+
+/// Events applied before looking at the keyboard again.
+const EVENTS_AT_ONCE: usize = 1000;
+
 /// Runs the terminal UI and returns the exit code.
 pub async fn run(cli: &Cli, log: LogBuffer, target: Option<String>) -> u8 {
     if !std::io::stdout().is_terminal() {
         eprintln!("the terminal UI needs a terminal; use `gallica download` for scripts");
         return EXIT_USAGE;
     }
-    let settings = match load_settings(cli) {
-        Ok(s) => s,
+    let (settings, saved) = match load_settings(cli) {
+        Ok(both) => both,
         Err(e) => {
             eprintln!("error: {e}");
             return EXIT_USAGE;
@@ -37,7 +44,7 @@ pub async fn run(cli: &Cli, log: LogBuffer, target: Option<String>) -> u8 {
             return EXIT_USAGE;
         }
     };
-    let mut app = App::new(settings);
+    let mut app = App::with_saved(settings, saved);
     let mut ui = UiState {
         log_buffer: log,
         ..Default::default()
@@ -56,12 +63,19 @@ pub async fn run(cli: &Cli, log: LogBuffer, target: Option<String>) -> u8 {
     let mut terminal = ratatui::init();
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let mut changed = true;
+    let mut next_draw = Instant::now();
     let result: std::io::Result<()> = loop {
-        ui.refresh_log();
-        if let Err(e) = terminal.draw(|frame| ui::draw(frame, &mut ui, &app.state)) {
-            break Err(e);
+        if changed && Instant::now() >= next_draw {
+            ui.refresh_log();
+            if let Err(e) = terminal.draw(|frame| ui::draw(frame, &mut ui, &app.state)) {
+                break Err(e);
+            }
+            changed = false;
+            next_draw = Instant::now() + FRAME;
         }
         tokio::select! {
+            _ = tokio::time::sleep_until(next_draw.into()), if changed => continue,
             ev = events.next() => match ev {
                 Some(Ok(TermEvent::Key(key))) if key.kind == KeyEventKind::Press => {
                     for action in input::handle_key(key, &mut ui, &app.state) {
@@ -76,19 +90,26 @@ pub async fn run(cli: &Cli, log: LogBuffer, target: Option<String>) -> u8 {
             },
             ev = rx.recv() => match ev {
                 Some(event) => {
-                    for cmd in app.apply(event) {
-                        engine.execute(cmd);
+                    let mut next = Some(event);
+                    for _ in 0..EVENTS_AT_ONCE {
+                        let Some(event) = next else { break };
+                        for cmd in app.apply(event) {
+                            engine.execute(cmd);
+                        }
+                        next = rx.try_recv().ok();
                     }
                 }
                 None => break Ok(()),
             },
             _ = tick.tick() => {}
         }
+        changed = true;
         if app.state.quit {
             break Ok(());
         }
     };
     ratatui::restore();
+    engine.finish_saves().await;
     match result {
         Ok(()) => 0,
         Err(e) => {

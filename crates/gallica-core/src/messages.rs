@@ -2,6 +2,7 @@
 //! engine).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gallica::QuotaClass;
@@ -10,6 +11,19 @@ use crate::job::JobFile;
 use crate::log::LogLevel;
 use crate::settings::{Settings, VariantSpec};
 use crate::state::{ItemId, Plan, Resolved};
+
+/// Number of a request to the engine. An answer that does not carry the
+/// number of the latest request is out of date and ignored.
+pub type RequestId = u64;
+
+/// Why the engine could not answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// What went wrong.
+    pub message: String,
+    /// `true` when the BnF refuses this client (HTTP 403).
+    pub blocked: bool,
+}
 
 /// What the user can do. Identical for every front end.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,9 +68,19 @@ pub enum Action {
 #[derive(Debug, Clone)]
 pub enum Event {
     /// The target was resolved, or not.
-    Resolved(Result<Resolved, String>),
+    Resolved {
+        /// The request answered.
+        request: RequestId,
+        /// What the target is.
+        result: Result<Resolved, Failure>,
+    },
     /// The plan was built, or not.
-    Planned(Result<Plan, String>),
+    Planned {
+        /// The request answered.
+        request: RequestId,
+        /// The plan.
+        result: Result<Plan, Failure>,
+    },
     /// Work on an item started.
     ItemStarted(ItemId),
     /// The number of views of an item is known.
@@ -104,6 +128,9 @@ pub enum Event {
     Log(LogLevel, String),
     /// Gallica refuses our requests; the run stops.
     Blocked(String),
+    /// The run cannot go on, for a reason on this side (disk full, folder not
+    /// writable) or because the BnF asks for a long wait.
+    RunFailed(String),
     /// The run is over.
     RunFinished {
         /// Items that failed.
@@ -112,7 +139,12 @@ pub enum Event {
         cancelled: bool,
     },
     /// A job file was loaded, or not.
-    JobLoaded(Result<Box<JobFile>, String>),
+    JobLoaded {
+        /// The request answered.
+        request: RequestId,
+        /// The job.
+        result: Result<Box<JobFile>, String>,
+    },
 }
 
 /// How an item ended.
@@ -132,11 +164,15 @@ pub enum ItemOutcome {
 pub enum Command {
     /// Resolve a target.
     Resolve {
+        /// Comes back with the answer.
+        request: RequestId,
         /// URL or ARK.
         input: String,
     },
     /// Build the plan.
     BuildPlan {
+        /// Comes back with the answer.
+        request: RequestId,
         /// The resolved target.
         resolved: Resolved,
         /// Settings (years, max issues, variant...).
@@ -147,7 +183,7 @@ pub enum Command {
         /// The resolved target.
         resolved: Resolved,
         /// The plan.
-        plan: Plan,
+        plan: Arc<Plan>,
         /// Settings.
         settings: Settings,
         /// Restrict to these items (retry), else all.
@@ -160,7 +196,14 @@ pub enum Command {
     /// Cancel the run.
     Cancel,
     /// Read a job file.
-    OpenJob(PathBuf),
+    OpenJob {
+        /// Comes back with the answer.
+        request: RequestId,
+        /// The job file.
+        path: PathBuf,
+    },
+    /// Identify as this `User-Agent` from now on.
+    SetUserAgent(String),
     /// Save settings to the config file.
     SaveSettings(Settings),
     /// The front end should exit.

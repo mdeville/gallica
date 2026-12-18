@@ -1,6 +1,6 @@
 //! UI-only state: focus, edits, dialogs, scroll positions.
 
-use gallica_core::{LogBuffer, LogEntry};
+use gallica_core::{Confirm, LogBuffer, LogEntry};
 use ratatui::widgets::TableState;
 
 /// Which panel has the focus.
@@ -184,30 +184,6 @@ fn byte_index(s: &str, char_idx: usize) -> usize {
         .nth(char_idx)
         .map(|(i, _)| i)
         .unwrap_or(s.len())
-}
-
-/// A yes/no question.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Confirm {
-    /// Start a full resolution run.
-    StartFullRes,
-    /// Quit while a run is active.
-    QuitRunning,
-    /// Cancel the run.
-    Cancel,
-}
-
-impl Confirm {
-    /// The question.
-    pub fn message(self) -> &'static str {
-        match self {
-            Confirm::StartFullRes => {
-                "The largest images are limited to 15 MB per minute by the BnF, about 10 pages.\nThe estimate in Details applies. Start anyway?"
-            }
-            Confirm::QuitRunning => "A run is in progress. Quit and cancel it?",
-            Confirm::Cancel => "Cancel the run after the current views?",
-        }
-    }
 }
 
 /// All UI-only state.

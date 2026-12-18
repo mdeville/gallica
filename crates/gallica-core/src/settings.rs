@@ -10,9 +10,11 @@ use gallica::iiif::MAX_DIMENSION;
 use gallica::{ClientBuilder, DEFAULT_USER_AGENT, ImageVariant, QuotaClass, Quotas};
 use serde::{Deserialize, Serialize};
 
+use crate::files::write_atomic;
+
 /// Prefix of the environment variables that override the file:
-/// `GALLICA_CONTACT`, `GALLICA_OUTPUT_DIR`, `GALLICA_QUOTAS__TEXTS_PER_MINUTE`
-/// (`__` separates nested keys).
+/// `GALLICA_CONTACT`, `GALLICA_OUTPUT_DIR`,
+/// `GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE` (`__` separates nested keys).
 pub const ENV_PREFIX: &str = "GALLICA";
 
 /// Errors while loading or saving settings.
@@ -104,18 +106,38 @@ impl Settings {
     /// Loads the settings from a TOML file (defaults when absent) and the
     /// environment.
     pub fn load_from(path: &Path) -> Result<Settings, SettingsError> {
-        Self::load_with(path, Environment::with_prefix(ENV_PREFIX))
+        Self::load_with(path, Some(Environment::with_prefix(ENV_PREFIX)))
     }
 
-    fn load_with(path: &Path, env: Environment) -> Result<Settings, SettingsError> {
+    /// Loads the settings of a file alone, without the environment: what
+    /// saving starts from, so that an override does not become permanent.
+    pub fn load_file(path: &Path) -> Result<Settings, SettingsError> {
+        Self::load_with(path, None)
+    }
+
+    /// What a front end starts with: the settings in force, from `path` or
+    /// the platform file and the environment, and those of the file alone.
+    pub fn load_both(path: Option<&Path>) -> Result<(Settings, Settings), SettingsError> {
+        let path = match path {
+            Some(p) => p.to_path_buf(),
+            None => Self::config_path().ok_or(SettingsError::NoConfigDir)?,
+        };
+        Ok((Self::load_from(&path)?, Self::load_file(&path)?))
+    }
+
+    fn load_with(path: &Path, env: Option<Environment>) -> Result<Settings, SettingsError> {
         let parse = |e: config::ConfigError| SettingsError::Parse {
             path: path.to_path_buf(),
             message: e.to_string(),
         };
         // Missing keys take their defaults through `#[serde(default)]`.
-        Config::builder()
-            .add_source(File::from(path).format(FileFormat::Toml).required(false))
-            .add_source(env.prefix_separator("_").separator("__").try_parsing(true))
+        let mut builder =
+            Config::builder().add_source(File::from(path).format(FileFormat::Toml).required(false));
+        if let Some(env) = env {
+            builder =
+                builder.add_source(env.prefix_separator("_").separator("__").try_parsing(true));
+        }
+        builder
             .build()
             .map_err(parse)?
             .try_deserialize()
@@ -142,7 +164,7 @@ impl Settings {
             path: path.to_path_buf(),
             message: e.to_string(),
         })?;
-        std::fs::write(path, text).map_err(io)
+        write_atomic(path, &text).map_err(io)
     }
 
     /// The User-Agent sent to Gallica.
@@ -164,6 +186,34 @@ impl Settings {
             .as_deref()
             .map(str::trim)
             .is_some_and(|c| !c.is_empty())
+    }
+
+    /// `true` for a contact address that can be sent in a header.
+    pub fn is_valid_contact(contact: &str) -> bool {
+        contact.chars().all(|c| matches!(c, ' '..='~'))
+    }
+
+    /// What a job file keeps: not the contact address, since download folders
+    /// get shared, nor how this computer reaches the BnF.
+    pub fn for_job(&self) -> Settings {
+        Settings {
+            contact: None,
+            quotas: None,
+            min_request_interval_ms: None,
+            base_url: None,
+            ..self.clone()
+        }
+    }
+
+    /// Takes over what a job file describes, see [`Settings::for_job`].
+    pub fn apply_job(&mut self, job: Settings) {
+        *self = Settings {
+            contact: self.contact.take(),
+            quotas: self.quotas.take(),
+            min_request_interval_ms: self.min_request_interval_ms,
+            base_url: self.base_url.take(),
+            ..job
+        };
     }
 
     /// The quotas in force.
@@ -368,11 +418,13 @@ mod tests {
         let path = dir.path().join("config");
         std::fs::write(&path, "contact = \"file@example.org\"\noverwrite = true\n").unwrap();
         let env = |vars: &[(&str, &str)]| {
-            Environment::with_prefix(ENV_PREFIX).source(Some(
-                vars.iter()
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-                    .collect(),
-            ))
+            Some(
+                Environment::with_prefix(ENV_PREFIX).source(Some(
+                    vars.iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                )),
+            )
         };
         let s = Settings::load_with(&path, env(&[])).unwrap();
         assert_eq!(s.contact.as_deref(), Some("file@example.org"));
@@ -386,6 +438,7 @@ mod tests {
                 ("GALLICA_VARIANT", "width:800"),
                 ("GALLICA_MAX_ISSUES", "3"),
                 ("GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE", "10"),
+                ("GALLICA_QUOTAS__PDFS_PER_MINUTE", "unlimited"),
             ]),
         )
         .unwrap();
@@ -395,7 +448,13 @@ mod tests {
         assert_eq!(s.max_issues, Some(3));
         let quotas = s.quotas.unwrap();
         assert_eq!(quotas.document_texts_per_minute, Some(10));
-        assert_eq!(quotas.requests_per_minute, None, "a missing limit is off");
+        assert_eq!(quotas.pdfs_per_minute, None);
+        assert_eq!(
+            quotas.requests_per_minute,
+            Some(150),
+            "a limit left out keeps the BnF's figure"
+        );
+        assert_eq!(quotas.iiif_bytes_per_minute, Some(15_000_000));
         assert!(s.overwrite, "the file still applies");
 
         let err = Settings::load_with(&path, env(&[("GALLICA_VARIANT", "huge")])).unwrap_err();

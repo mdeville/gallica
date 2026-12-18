@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use gallica::Quotas;
 use gallica_core::{
-    Action, App, Engine, Event, ItemStatus, LogBuffer, LogEntry, Phase, Settings, VariantSpec,
+    Action, App, Engine, ItemStatus, LogBuffer, LogEntry, Phase, Settings, VariantSpec,
 };
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn fixture(name: &str) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gallica/tests/fixtures/real");
+    // Tests start in the crate's folder, with cargo and with nix alike.
+    let root = Path::new("../gallica/tests/fixtures/real");
     std::fs::read_to_string(root.join(name)).unwrap()
 }
 
@@ -124,19 +125,11 @@ impl Harness {
                 .await
                 .unwrap_or_else(|_| panic!("timeout; log: {:#?}", self.log.snapshot()))
                 .expect("engine dropped");
-            let cancelled = matches!(
-                event,
-                Event::RunFinished {
-                    cancelled: true,
-                    ..
-                }
-            );
             for cmd in self.app.apply(event) {
                 if !matches!(cmd, gallica_core::Command::SaveSettings(_)) {
                     self.engine.execute(cmd);
                 }
             }
-            let _ = cancelled;
         }
     }
 }
@@ -305,4 +298,191 @@ async fn cancel_stops_between_items() {
             .iter()
             .any(|i| i.status != ItemStatus::Done)
     );
+}
+
+/// Waits until the target typed is ready to start.
+async fn ready(h: &mut Harness, target: &str) {
+    h.act(Action::SetInput(target.into()));
+    h.act(Action::Resolve);
+    h.wait_until(|a| a.state.run.phase == Phase::Ready).await;
+}
+
+async fn run(h: &mut Harness) {
+    h.act(Action::Start);
+    h.wait_until(|a| !a.state.run.phase.is_active()).await;
+}
+
+/// The variant and the size of the first and last images of a document.
+fn images(dir: &Path) -> (String, u64, u64) {
+    let done: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("done.json")).unwrap()).unwrap();
+    let size = |name| std::fs::metadata(dir.join(name)).unwrap().len();
+    (
+        done["variant"].as_str().unwrap().to_string(),
+        size("f0001.jpg"),
+        size("f0008.jpg"),
+    )
+}
+
+#[tokio::test]
+async fn another_variant_replaces_the_images() {
+    let server = mock_gallica().await;
+    let width = |n: u32, views: &str, status| {
+        Mock::given(method("GET"))
+            .and(path_regex(format!(r"/{views}/full/{n},/0/default\.jpg$")))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_raw(vec![1u8; n as usize], "image/jpeg"),
+            )
+    };
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path().join("bpt6k961263c - Les Belles images");
+    let mut h = Harness::new(settings(&server, out.path()));
+    ready(&mut h, "bpt6k961263c").await;
+    run(&mut h).await;
+    assert_eq!(images(&dir), ("highres".into(), 1000, 1000));
+
+    // One image fails: the previous ones stay, complete.
+    width(500, "f[1-7]", 200).expect(7).mount(&server).await;
+    let failing = width(500, "f8", 404).mount_as_scoped(&server).await;
+    h.act(Action::SetVariant(VariantSpec::Width(500)));
+    run(&mut h).await;
+    assert_eq!(h.app.state.run.items[0].status, ItemStatus::Failed);
+    assert_eq!(images(&dir), ("highres".into(), 1000, 1000));
+
+    // Trying again fetches only the missing one, then replaces them all.
+    drop(failing);
+    width(500, "f8", 200).expect(1).mount(&server).await;
+    run(&mut h).await;
+    assert_eq!(h.app.state.run.items[0].status, ItemStatus::Done);
+    assert_eq!(images(&dir), ("width:500".into(), 500, 500));
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with('.') || n.ends_with(".part"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // An interrupted download knows its variant without `done.json`.
+    std::fs::remove_file(dir.join("done.json")).unwrap();
+    h.act(Action::SetVariant(VariantSpec::HighRes));
+    run(&mut h).await;
+    assert_eq!(images(&dir), ("highres".into(), 1000, 1000));
+}
+
+#[tokio::test]
+async fn cancel_does_not_wait_for_a_quota() {
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut s = settings(&server, out.path());
+    s.quotas = Some(Quotas {
+        previews_per_minute: Some(1),
+        ..Quotas::unlimited()
+    });
+    let mut h = Harness::new(s);
+    ready(&mut h, "bpt6k961263c").await;
+    h.act(Action::Start);
+    h.wait_until(|a| {
+        let p = &a.state.run.progress;
+        p.quota_waits > 1 && p.views_done == 1
+    })
+    .await;
+    h.act(Action::Cancel);
+    let cancelled = h.wait_until(|a| !a.state.run.phase.is_active());
+    tokio::time::timeout(Duration::from_secs(5), cancelled)
+        .await
+        .expect("cancelled at once");
+}
+
+#[tokio::test]
+async fn an_unusable_folder_fails_the_run() {
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let file = out.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let mut h = Harness::new(settings(&server, &file));
+    ready(&mut h, "bpt6k961263c").await;
+    run(&mut h).await;
+    assert!(
+        matches!(h.app.state.run.phase, Phase::Failed(_)),
+        "{:?}",
+        h.app.state.run.phase
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_item_that_cannot_be_written_stops_the_run() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(settings(&server, out.path()));
+    ready(&mut h, "cb327110547").await;
+    let year = out.path().join("cb327110547 - Les Belles images/1921");
+    std::fs::create_dir_all(&year).unwrap();
+    let mode = |m| std::fs::set_permissions(&year, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    if std::fs::write(year.join("probe"), "").is_ok() {
+        return; // Permissions do not apply to root.
+    }
+    run(&mut h).await;
+    mode(0o755);
+    assert!(matches!(h.app.state.run.phase, Phase::Failed(_)));
+    assert_eq!(h.app.state.run.items[1].status, ItemStatus::Pending);
+}
+
+#[tokio::test]
+async fn planning_again_asks_only_for_new_years() {
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(settings(&server, out.path()));
+    ready(&mut h, "cb327110547").await;
+    let before = server.received_requests().await.unwrap().len();
+    h.act(Action::SetMaxIssues(Some(1)));
+    h.wait_until(|a| a.state.run.phase == Phase::Ready).await;
+    assert_eq!(h.app.state.plan.as_ref().unwrap().items.len(), 1);
+    h.act(Action::SetVariant(VariantSpec::Full));
+    h.act(Action::SetMaxIssues(None));
+    h.wait_until(|a| a.state.run.phase == Phase::Ready).await;
+    assert_eq!(h.app.state.plan.as_ref().unwrap().items.len(), 2);
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn a_contact_typed_later_is_sent() {
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut s = settings(&server, out.path());
+    s.contact = None;
+    let mut h = Harness::new(s);
+    ready(&mut h, "bpt6k961263c").await;
+    h.act(Action::SetContact("late@example.org".into()));
+    run(&mut h).await;
+    let requests = server.received_requests().await.unwrap();
+    let agent = |i: usize| requests[i].headers["user-agent"].to_str().unwrap();
+    assert!(!agent(0).contains("contact"));
+    assert!(agent(requests.len() - 1).ends_with("contact:late@example.org"));
+    let job = out.path().join("bpt6k961263c - Les Belles images/job.json");
+    let job = std::fs::read_to_string(job).unwrap();
+    assert!(!job.contains("late@example.org"), "{job}");
+}
+
+#[tokio::test]
+async fn saves_are_finished_before_leaving() {
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let path = out.path().join("config.toml");
+    let s = settings(&server, out.path());
+    let (tx, _rx) = gallica_core::engine::channel();
+    let mut engine = Engine::new(&s, tx, tokio::runtime::Handle::current())
+        .unwrap()
+        .with_config_path(Some(path.clone()));
+    for max in 1..=20 {
+        engine.execute(gallica_core::Command::SaveSettings(Settings {
+            max_issues: Some(max),
+            ..s.clone()
+        }));
+    }
+    engine.finish_saves().await;
+    assert_eq!(Settings::load_file(&path).unwrap().max_issues, Some(20));
 }

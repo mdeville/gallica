@@ -28,7 +28,7 @@ use url::Url;
 use crate::ark::Ark;
 use crate::client::{Client, endpoint};
 use crate::download::{DownloadOptions, DownloadOutcome};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::quota::QuotaClass;
 
 /// The largest width or height, in pixels, of an image whose size is given
@@ -590,10 +590,7 @@ impl Client {
     pub async fn iiif_image(&self, ark: &Ark, view: u32, request: &ImageRequest) -> Result<Bytes> {
         let url = self.iiif_image_url(ark, view, request)?;
         let _permit = self.download_permit().await;
-        let class = request.quota_class();
-        let resp = self.get_classed(url.clone(), class).await?;
-        check_image_content_type(&resp, &url)?;
-        self.read_body(resp, class).await
+        self.fetch_bytes(url, request.quota_class(), true).await
     }
 
     /// Downloads an IIIF image to a file. See [`Client::download`] for the
@@ -610,22 +607,6 @@ impl Client {
         self.download_classed(url, path, options, request.quota_class())
             .await
     }
-}
-
-pub(crate) fn check_image_content_type(resp: &reqwest::Response, url: &Url) -> Result<()> {
-    let ct = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if ct.starts_with("text/html") {
-        return Err(Error::Http {
-            url: url.to_string(),
-            status: resp.status().as_u16(),
-            body: Some("server returned an HTML page instead of an image".into()),
-        });
-    }
-    Ok(())
 }
 
 #[cfg(test)]

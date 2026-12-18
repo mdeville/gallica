@@ -35,6 +35,10 @@ check:
     cargo test --workspace
     shellcheck scripts/*.sh
 
+# Check the dependencies: advisories, licences and sources
+deny:
+    cargo deny check
+
 # Build the Windows executables with nix, into result-tui and result-gui
 windows:
     nix build .#gallica-tui-windows --out-link result-tui

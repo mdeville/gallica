@@ -1,0 +1,24 @@
+---
+source: crates/gallica/tests/snapshots.rs
+expression: "document::parse_toc(fixture(\"toc.xml\")).entries"
+---
+[
+    TocEntry {
+        text: "LA PLAGE D'ETRETAT",
+        page_label: Some(
+            "1",
+        ),
+        view: Some(
+            14,
+        ),
+    },
+    TocEntry {
+        text: "UNE HISTOIRE DE PIANO",
+        page_label: Some(
+            "245",
+        ),
+        view: Some(
+            258,
+        ),
+    },
+]

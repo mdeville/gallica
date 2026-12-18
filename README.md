@@ -39,12 +39,18 @@ gallica-gui
 
 Files land in `<out>/<ark> - <title>/<year>/<date> <ark>/f0001.jpg` with a
 `metadata.json` per issue and a `done.json` marker; running the same target
-again resumes without re-requesting finished issues. Settings (contact address,
-output folder, image variant, quotas) persist in the platform configuration
-directory as `config.toml` (`~/.config/gallica/config.toml` on Linux), or the
-file given with `--config`. `GALLICA_*` environment variables override the file,
-e.g. `GALLICA_CONTACT=you@example.org`; use `__` for nested keys
-(`GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE=10`).
+again resumes without re-requesting finished issues. With another image variant,
+the new images replace the previous ones of an issue once they are all there.
+
+Settings (contact address, output folder, image variant, quotas) are read from
+`config.toml` in the platform configuration directory
+(`~/.config/gallica/config.toml` on Linux), or the file given with `--config`.
+The terminal UI and the GUI save the changes made in them there. `GALLICA_*`
+environment variables override the file, e.g. `GALLICA_CONTACT=you@example.org`
+(use `__` for nested keys), and command line flags override both; neither is
+saved. A quota left out keeps the BnF's figure, so
+`GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE=10` changes that one only;
+`unlimited` lifts a limit.
 
 ## The SDK
 
@@ -68,7 +74,8 @@ points at `gallica.bnf.fr`.
 
 The client throttles requests (400 ms apart by default), bounds concurrent
 downloads (2 by default) and retries transient failures (HTTP 429/5xx,
-timeouts) with exponential backoff, honouring `Retry-After`. It also enforces
+timeouts, connections dropped halfway) with exponential backoff, honouring
+`Retry-After`: beyond 15 minutes it gives up instead. It also enforces
 the [usage quotas published by the BnF](https://api.bnf.fr/fr/conditions-dutilisation-et-quotas-des-api-gallica)
 on its own side, per minute: 150 requests in all, 10 searches, 50 preview
 images, 6 whole `texteBrut` exports and 20 of a single view, 6 ALTO files,
@@ -139,7 +146,9 @@ cargo test
 ```
 
 The common tasks are in the `justfile`: `just` lists them, `just check` runs
-the formatting, lint and test checks. The Nix shell provides `just`.
+the formatting, lint and test checks, and `just deny` checks the dependencies
+(advisories, licences). The Nix shell provides the tools. CI runs both, and the
+tests on Windows and macOS.
 
 Tests run against a local mock server; nothing talks to the BnF.
 

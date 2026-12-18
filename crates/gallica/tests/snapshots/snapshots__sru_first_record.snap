@@ -1,0 +1,132 @@
+---
+source: crates/gallica/tests/snapshots.rs
+expression: "results.records[0]"
+---
+SearchRecord {
+    position: Some(
+        0,
+    ),
+    dc: DublinCore {
+        titles: [
+            "Figaro (Paris. 1838)",
+            "Figaro",
+        ],
+        creators: [],
+        contributors: [
+            "Lacaze, Alfred de. Directeur de publication",
+        ],
+        publishers: [
+            "[s.n.] (Paris)",
+        ],
+        dates: [
+            "1838-1839",
+        ],
+        descriptions: [
+            "Périodicité : Deux fois par semaine (dimanche et jeudi)",
+            "Etat de collection : 1838-1839",
+        ],
+        formats: [
+            "Nombre total de vues : 68",
+        ],
+        identifiers: [
+            "https://gallica.bnf.fr/ark:/12148/cb34447474s/date",
+            "NUMP-12628",
+            "ISSN 12411094",
+        ],
+        languages: [
+            "fre",
+        ],
+        relations: [
+            "Notice du catalogue : http://catalogue.bnf.fr/ark:/12148/cb34447474s",
+            "A pour reproduction : Figaro (Paris. 1838. Reproduction numérique) = ISSN 2420-4161 (https://gallica.bnf.fr/ark:/12148/cb34447474s/date)",
+            "A pour reproduction : Figaro (Paris. 1838. Reproduction numérique) = ISSN 2420-4161 (https://www.retronews.fr/ark:/12148/cb34447474s/notice)",
+        ],
+        rights: [],
+        sources: [
+            "Bibliothèque nationale de France",
+        ],
+        subjects: [],
+        types: [
+            "text",
+            "texte",
+            "publication en série imprimée",
+            "printed serial",
+        ],
+        coverage: [],
+        other: [],
+    },
+    typedoc: Some(
+        "periodiques",
+    ),
+    ocr_quality: Some(
+        87.32,
+    ),
+    thumbnail: Some(
+        "https://gallica.bnf.fr/ark:/12148/bpt6k269136x.thumbnail",
+    ),
+    provenance: Some(
+        "Gallica",
+    ),
+    lowres: Some(
+        "https://gallica.bnf.fr/ark:/12148/bpt6k269136x.lowres",
+    ),
+    medres: Some(
+        "https://gallica.bnf.fr/ark:/12148/bpt6k269136x.medres",
+    ),
+    highres: Some(
+        "https://gallica.bnf.fr/ark:/12148/bpt6k269136x.highres",
+    ),
+    representative_ark: Some(
+        Ark(ark:/12148/bpt6k269136x),
+    ),
+    extra: [
+        (
+            "epubFile",
+            "",
+        ),
+        (
+            "firstIndexationDate",
+            "2007/10/15",
+        ),
+        (
+            "highres",
+            "https://gallica.bnf.fr/ark:/12148/bpt6k269136x.highres",
+        ),
+        (
+            "infoSupModifiable",
+            "",
+        ),
+        (
+            "link",
+            "https://gallica.bnf.fr/ark:/12148/cb34447474s/date",
+        ),
+        (
+            "lowres",
+            "https://gallica.bnf.fr/ark:/12148/bpt6k269136x.lowres",
+        ),
+        (
+            "medres",
+            "https://gallica.bnf.fr/ark:/12148/bpt6k269136x.medres",
+        ),
+        (
+            "nqamoyen",
+            "87.32",
+        ),
+        (
+            "provenance",
+            "Gallica",
+        ),
+        (
+            "thumbnail",
+            "https://gallica.bnf.fr/ark:/12148/bpt6k269136x.thumbnail",
+        ),
+        (
+            "typedoc",
+            "periodiques",
+        ),
+        (
+            "uri",
+            "bpt6k269136x",
+        ),
+    ],
+}

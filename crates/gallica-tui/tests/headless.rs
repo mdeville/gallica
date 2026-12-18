@@ -7,7 +7,8 @@ use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn fixture(name: &str) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gallica/tests/fixtures/real");
+    // Tests start in the crate's folder, with cargo and with nix alike.
+    let root = Path::new("../gallica/tests/fixtures/real");
     std::fs::read_to_string(root.join(name)).unwrap()
 }
 
@@ -114,8 +115,8 @@ fn info_plan_and_download() {
         .join("cb327110547 - Les Belles images/1921/1921-11-03 bpt6k961263c");
     assert!(issue.join("f0008.jpg").is_file());
     assert!(issue.join("done.json").is_file());
-    // Settings were saved to the given config file, not the platform one.
-    assert!(config.is_file());
+    // What is given on the command line is for this invocation only.
+    assert!(!config.exists());
 
     // Bad arguments.
     assert_eq!(
@@ -154,4 +155,66 @@ fn blocked_exit_code() {
         "0",
     ]);
     assert_eq!(code, ExitCode::from(gallica_tui::EXIT_BLOCKED));
+}
+
+/// The exit code of a command against a server that only answers `status`,
+/// except for the years of a periodical.
+fn exit_code(status: u16, args: &[&str]) -> ExitCode {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(query_param("date", "1921"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(query_param("date", "1905"))
+            .respond_with(xml("issues_1921.xml"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/date/periodique/gallica/1.0.0/Issues"))
+            .respond_with(xml("issues_years.xml"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        server
+    });
+    let out = tempfile::tempdir().unwrap();
+    let config = out.path().join("config.toml");
+    let base = server.uri();
+    let mut full = args.to_vec();
+    full.extend([
+        "--config",
+        config.to_str().unwrap(),
+        "--base-url",
+        base.as_str(),
+        "--no-quotas",
+        "--min-interval-ms",
+        "0",
+    ]);
+    run(&full)
+}
+
+#[test]
+fn blocked_is_told_from_the_status() {
+    // The digits 403 in an ARK mean nothing.
+    assert_eq!(
+        exit_code(404, &["info", "bpt6k4031234x"]),
+        ExitCode::from(gallica_tui::EXIT_USAGE)
+    );
+    // Blocked while planning, once the target is resolved.
+    let plan = ["plan", "cb327110547", "--years", "1921"];
+    assert_eq!(
+        exit_code(403, &plan),
+        ExitCode::from(gallica_tui::EXIT_BLOCKED)
+    );
+    assert_eq!(
+        exit_code(404, &plan),
+        ExitCode::from(gallica_tui::EXIT_USAGE)
+    );
 }
