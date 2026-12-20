@@ -7,7 +7,10 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    flake-utils.url = "github:numtide/flake-utils";
+    flake-parts = {
+      url = "github:hercules-ci/flake-parts";
+      inputs.nixpkgs-lib.follows = "nixpkgs";
+    };
     crate2nix = {
       url = "github:nix-community/crate2nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -15,27 +18,18 @@
   };
 
   outputs =
-    {
-      self,
-      nixpkgs,
-      rust-overlay,
-      flake-utils,
-      crate2nix,
-    }:
-    # nixpkgs-unstable dropped x86_64-darwin in 26.11.
-    flake-utils.lib.eachSystem
-      [
+    inputs:
+    inputs.flake-parts.lib.mkFlake { inherit inputs; } {
+      # nixpkgs-unstable dropped x86_64-darwin in 26.11.
+      systems = [
         "x86_64-linux"
         "aarch64-linux"
         "aarch64-darwin"
-      ]
-      (
-        system:
+      ];
+
+      perSystem =
+        { pkgs, system, ... }:
         let
-          pkgs = import nixpkgs {
-            inherit system;
-            overlays = [ (import rust-overlay) ];
-          };
           # The toolchain is pinned by rust-toolchain.toml so cargo/rustup and
           # nix agree on the version.
           toolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
@@ -45,7 +39,8 @@
 
           # Native builds go through crate2nix.
           native = import ./nix/crate2nix.nix {
-            inherit pkgs toolchain crate2nix;
+            inherit pkgs toolchain;
+            inherit (inputs) crate2nix;
             src = ./.;
           };
           # Windows x86_64 (MinGW), cross compiled from Linux with a plain cargo
@@ -57,6 +52,12 @@
           };
         in
         {
+          # Replaces the default pkgs, which has no rust-overlay.
+          _module.args.pkgs = import inputs.nixpkgs {
+            inherit system;
+            overlays = [ (import inputs.rust-overlay) ];
+          };
+
           packages = {
             inherit (native) gallica-tui gallica-gui;
             default = native.gallica-tui;
@@ -97,6 +98,6 @@
           };
 
           formatter = pkgs.nixfmt-tree;
-        }
-      );
+        };
+    };
 }
