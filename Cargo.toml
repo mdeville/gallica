@@ -41,7 +41,16 @@
 		quick-xml = "0.42"
 		ratatui = "0.30"
 		regex = "1"
-		reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "gzip", "http2"] }
+		# TLS is rustls with ring, installed by the SDK: the default provider of
+		# reqwest (aws-lc-rs) needs a C toolchain that the cross builds lack.
+		reqwest = { version = "0.13", default-features = false, features = [
+			"rustls-no-provider",
+			"json",
+			"stream",
+			"gzip",
+			"http2",
+		] }
+		rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 		rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 		rmcp = { version = "3.16", default-features = false, features = [
 			"macros",

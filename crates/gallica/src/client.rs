@@ -244,6 +244,12 @@ fn http_client(
     timeout: Duration,
     connect_timeout: Duration,
 ) -> Result<reqwest::Client> {
+    // reqwest is built without a TLS provider of its own. Installing one
+    // fails when there is one already, which is as good. rustls deprecates
+    // ring for its lack of post-quantum key exchange; it stays until the
+    // cross builds can compile aws-lc-rs.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let mut headers = HeaderMap::new();
     headers.insert(
         USER_AGENT,
@@ -670,6 +676,29 @@ fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The client is built with TLS: on an `https` address it opens a
+    /// connection and starts a handshake. Without TLS it fails before it
+    /// connects, on every request to the BnF.
+    #[tokio::test]
+    async fn speaks_tls() {
+        use tokio::io::AsyncReadExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("https://{}", listener.local_addr().unwrap());
+        let client = Client::builder().base_url(&base).unwrap().build().unwrap();
+        let request = tokio::spawn(async move {
+            let url = client.url("/anything").unwrap();
+            client.get_text(url).await
+        });
+        let accepted = tokio::time::timeout(Duration::from_secs(10), listener.accept()).await;
+        let (mut stream, _) = accepted.expect("the client connects").unwrap();
+        let mut first = [0u8; 1];
+        stream.read_exact(&mut first).await.unwrap();
+        // The record type of a TLS handshake.
+        assert_eq!(first[0], 0x16);
+        request.abort();
+    }
 
     #[test]
     fn reads_retry_after() {
