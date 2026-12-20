@@ -1,4 +1,5 @@
-//! The `gallica` binary: headless commands (`info`, `plan`, `download`), the
+//! The `gallica` binary: headless commands (`info`, `plan`, `download`,
+//! `search`, `search-text`), the
 //! MCP server (`mcp`) and the terminal UI (`tui`).
 
 pub mod cli;
@@ -10,8 +11,8 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 
 use clap::Parser;
-use gallica_core::LogBuffer;
 use gallica_core::log::{self, LogLayer};
+use gallica_core::{LogBuffer, SearchRequest, TextSearchRequest};
 
 use cli::{Cli, Command};
 
@@ -51,7 +52,13 @@ where
     };
     let headless = matches!(
         cli.command,
-        Some(Command::Info { .. } | Command::Plan { .. } | Command::Download { .. })
+        Some(
+            Command::Info { .. }
+                | Command::Plan { .. }
+                | Command::Download { .. }
+                | Command::Search { .. }
+                | Command::SearchText { .. }
+        )
     );
     let printer = headless::Printer::default();
     let buffer = LogBuffer::new();
@@ -84,6 +91,39 @@ where
             headless::Mode::Download,
             &target,
         )),
+        Some(Command::Search {
+            words,
+            title,
+            author,
+            kind,
+            cql,
+            start,
+            limit,
+        }) => {
+            let request = SearchRequest {
+                text: words.join(" "),
+                title: title.unwrap_or_default(),
+                author: author.unwrap_or_default(),
+                kind,
+                years: cli.overrides.years,
+                cql,
+                start,
+                limit,
+            };
+            runtime.block_on(headless::search(&cli, request))
+        }
+        Some(Command::SearchText {
+            target,
+            words,
+            view,
+        }) => {
+            let request = TextSearchRequest {
+                target,
+                query: words.join(" "),
+                view,
+            };
+            runtime.block_on(headless::search_text(&cli, request))
+        }
         Some(Command::Mcp(args)) => runtime.block_on(mcp::run(&cli, &args)),
         Some(Command::Tui { target }) => runtime.block_on(tui::run(&cli, buffer, target)),
         None => runtime.block_on(tui::run(&cli, buffer, None)),

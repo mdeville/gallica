@@ -5,6 +5,7 @@
 //! The traffic is not encrypted here: a reverse proxy is to add TLS.
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::Router;
@@ -20,26 +21,85 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use super::Server;
-use crate::cli::{MCP_TOKEN_ENV, McpArgs};
+use crate::Server;
+
+/// Environment variable holding the bearer token.
+pub const TOKEN_ENV: &str = "GALLICA_MCP_TOKEN";
 
 /// Path of the MCP endpoint.
 pub const PATH: &str = "/mcp";
 /// A token shorter than this is too easy to guess.
 pub const MIN_TOKEN_LENGTH: usize = 16;
 
-/// Serves on `addr` until Ctrl-C.
-pub async fn run(server: Server, addr: SocketAddr, args: &McpArgs) -> Result<(), String> {
-    // A token that is given must be a good one; none at all is allowed.
-    let token = match &args.token_file {
+/// The bearer token to ask of the clients: the content of `file`, else the
+/// value of [`TOKEN_ENV`], else none. One that is given must be a good one.
+pub fn token(file: Option<&Path>) -> Result<Option<String>, String> {
+    let token = match file {
         Some(path) => {
             Some(std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)
         }
-        None => std::env::var(MCP_TOKEN_ENV)
+        None => std::env::var(TOKEN_ENV)
             .ok()
             .filter(|token| !token.trim().is_empty()),
     };
-    let token = token.as_deref().map(check_token).transpose()?;
+    token.as_deref().map(check_token).transpose()
+}
+
+/// A server that listens, until it is stopped or dropped.
+#[derive(Debug)]
+pub struct Running {
+    addr: SocketAddr,
+    authenticated: bool,
+    shutdown: CancellationToken,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Running {
+    /// The address clients connect to.
+    pub fn url(&self) -> String {
+        format!("http://{}{PATH}", self.addr)
+    }
+
+    /// The address listened on.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// Whether clients must send the bearer token.
+    pub fn authenticated(&self) -> bool {
+        self.authenticated
+    }
+
+    /// `true` once the server no longer answers, whatever the reason.
+    pub fn is_finished(&self) -> bool {
+        self.task.is_finished()
+    }
+
+    /// Stops the server.
+    pub fn stop(&self) {
+        self.shutdown.cancel();
+    }
+
+    /// Waits for the server to stop.
+    pub async fn stopped(&mut self) {
+        let _ = (&mut self.task).await;
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.shutdown.cancel();
+    }
+}
+
+/// Starts serving on `addr` and returns once the server listens. The log
+/// says where, and what protects it.
+pub async fn start(
+    server: Server,
+    addr: SocketAddr,
+    token: Option<String>,
+    allowed_hosts: Vec<String>,
+) -> Result<Running, String> {
     let listener = TcpListener::bind(addr)
         .await
         .map_err(|e| format!("cannot listen on {addr}: {e}"))?;
@@ -52,14 +112,14 @@ pub async fn run(server: Server, addr: SocketAddr, args: &McpArgs) -> Result<(),
         (None, true) => log::emit(
             LogLevel::Warn,
             &format!(
-                "No bearer token ({MCP_TOKEN_ENV} is not set): any program on this machine can \
+                "No bearer token ({TOKEN_ENV} is not set): any program on this machine can \
                  use the server"
             ),
         ),
         (None, false) => log::emit(
             LogLevel::Warn,
             &format!(
-                "No bearer token ({MCP_TOKEN_ENV} is not set): anyone who can reach {addr} can \
+                "No bearer token ({TOKEN_ENV} is not set): anyone who can reach {addr} can \
                  use the server and download to this machine"
             ),
         ),
@@ -71,12 +131,20 @@ pub async fn run(server: Server, addr: SocketAddr, args: &McpArgs) -> Result<(),
         (Some(_), true) => {}
     }
     let shutdown = CancellationToken::new();
-    let on_ctrl_c = shutdown.clone();
-    tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
-        on_ctrl_c.cancel();
+    let authenticated = token.is_some();
+    let serving = serve(server, listener, token, allowed_hosts, shutdown.clone());
+    let task = tokio::spawn(async move {
+        match serving.await {
+            Ok(()) => log::emit(LogLevel::Info, "MCP server stopped"),
+            Err(e) => log::emit(LogLevel::Error, &format!("MCP server stopped: {e}")),
+        }
     });
-    serve(server, listener, token, args.allowed_host.clone(), shutdown).await
+    Ok(Running {
+        addr,
+        authenticated,
+        shutdown,
+        task,
+    })
 }
 
 /// The token without the surrounding blanks (a file ends with a newline), if

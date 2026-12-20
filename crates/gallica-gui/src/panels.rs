@@ -6,7 +6,8 @@ use std::sync::mpsc;
 use egui::{Color32, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use gallica_core::{
-    Action, Confirm, ItemState, ItemStatus, LogLevel, Phase, TargetStatus, VariantSpec, format,
+    Action, Confirm, DocumentKind, ItemState, ItemStatus, LogLevel, Lookup, Phase, SearchPage,
+    TargetStatus, VariantSpec, format,
 };
 
 use crate::app::{GuiApp, warn};
@@ -22,10 +23,43 @@ pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
     egui::Panel::top("menu").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
+                if ui.button("Search the catalogue…").clicked() {
+                    ui.close();
+                    app.gui.search.show();
+                }
                 if ui.button("Open job…").clicked() {
                     ui.close();
                     pick_job(app);
                 }
+                ui.separator();
+                match app.gui.mcp.as_ref().map(|mcp| mcp.url()) {
+                    None => {
+                        if ui
+                            .button("Start MCP server")
+                            .on_hover_text(format!(
+                                "Lets AI assistants on this machine search and download through \
+                                 this application, on http://{}{}",
+                                app.core.state.settings.mcp_listen(),
+                                gallica_mcp::http::PATH
+                            ))
+                            .clicked()
+                        {
+                            ui.close();
+                            app.start_mcp();
+                        }
+                    }
+                    Some(url) => {
+                        if ui.button("Stop MCP server").clicked() {
+                            ui.close();
+                            app.stop_mcp();
+                        }
+                        if ui.button("Copy the MCP address").on_hover_text(&url).clicked() {
+                            ui.close();
+                            ui.ctx().copy_text(url);
+                        }
+                    }
+                }
+                ui.separator();
                 if let Some(path) = gallica_core::Settings::config_path() {
                     ui.label(RichText::new(format!("Settings: {}", path.display())).small().weak());
                 }
@@ -51,6 +85,17 @@ pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
                     ));
                 }
             });
+            if let Some(mcp) = &app.gui.mcp {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let open = if mcp.authenticated() { "" } else { ", no token" };
+                    ui.label(RichText::new(format!("MCP server: {}{open}", mcp.url())).small())
+                        .on_hover_text(
+                            "AI assistants reach the tools of this application at this address. \
+                             File > Stop MCP server ends it.",
+                        );
+                    ui.colored_label(GREEN, "●");
+                });
+            }
         });
     });
 }
@@ -66,7 +111,7 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
                 !busy,
                 egui::TextEdit::singleline(&mut app.gui.buffers.target)
                     .hint_text("https://gallica.bnf.fr/ark:/12148/… or bpt6k…")
-                    .desired_width(ui.available_width() - 90.0),
+                    .desired_width(ui.available_width() - 180.0),
             );
             let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui
@@ -78,6 +123,13 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
                 let text = app.gui.buffers.target.trim().to_string();
                 app.dispatch(Action::SetInput(text));
                 app.dispatch(Action::Resolve);
+            }
+            if ui
+                .button("🔍 Search…")
+                .on_hover_text("Find documents and periodicals in the catalogue of Gallica")
+                .clicked()
+            {
+                app.gui.search.show();
             }
         });
         ui.horizontal(|ui| {
@@ -619,6 +671,211 @@ pub fn dialogs(app: &mut GuiApp, ctx: &egui::Context) {
                 ui.label("The BnF quotas are enforced by the client; IIIF images are limited to 15 MB per minute, and to half the master resolution.");
             });
     }
+}
+
+/// The search window: the form, then one page of results. A result becomes
+/// the target.
+pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
+    if !app.gui.search.open {
+        return;
+    }
+    let mut open = true;
+    // What the window asks for, done once it is drawn.
+    let mut search = false;
+    let mut turn = None;
+    let mut take = None;
+    egui::Window::new("Search Gallica")
+        .open(&mut open)
+        .collapsible(false)
+        .default_size([760.0, 480.0])
+        .min_size([520.0, 320.0])
+        .show(ctx, |ui| {
+            let window = &mut app.gui.search;
+            let mut submitted = false;
+            egui::Grid::new("search form")
+                .num_columns(2)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
+                    let width = (ui.available_width() - 80.0).max(200.0);
+                    let mut line = |ui: &mut Ui, label: &str, text: &mut String, hint: &str| {
+                        ui.label(label);
+                        let field = ui.add(
+                            egui::TextEdit::singleline(text)
+                                .hint_text(hint)
+                                .desired_width(width),
+                        );
+                        submitted |=
+                            field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        ui.end_row();
+                        field
+                    };
+                    let form = &mut window.form;
+                    let first = line(ui, "Words", &mut form.text, "anywhere: record and text");
+                    if std::mem::take(&mut window.focus) {
+                        first.request_focus();
+                    }
+                    line(ui, "Title", &mut form.title, "");
+                    line(ui, "Author", &mut form.author, "");
+                    ui.label("Kind");
+                    egui::ComboBox::from_id_salt("search kind")
+                        .selected_text(form.kind.map_or("any", DocumentKind::name))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut form.kind, None, "any");
+                            for kind in DocumentKind::ALL {
+                                ui.selectable_value(&mut form.kind, Some(kind), kind.name());
+                            }
+                        });
+                    ui.end_row();
+                    line(ui, "Years", &mut form.years, "1921 or 1921-1925");
+                });
+            let state = &app.core.state.search;
+            ui.horizontal(|ui| {
+                let running = state.catalogue.is_running();
+                search = ui
+                    .add_enabled(!running, egui::Button::new("Search"))
+                    .clicked()
+                    || (submitted && !running);
+                match (&window.error, &state.catalogue) {
+                    (Some(error), _) => {
+                        ui.colored_label(RED, error);
+                    }
+                    (None, Lookup::Idle) => {
+                        ui.label(RichText::new("All the lines given must match.").weak());
+                    }
+                    (None, Lookup::Running) => {
+                        ui.spinner();
+                        ui.label("Searching…");
+                    }
+                    (None, Lookup::Failed(failure)) => {
+                        ui.colored_label(RED, format!("✖ {}", failure.message));
+                    }
+                    (None, Lookup::Done(page)) => match page.range() {
+                        Some((first, last)) => {
+                            ui.label(format!(
+                                "{} results, {first}–{last}",
+                                format::count(page.total.into())
+                            ));
+                            let previous = state.previous_page();
+                            let next = state.next_page();
+                            if ui
+                                .add_enabled(previous.is_some(), egui::Button::new("◀ Previous"))
+                                .clicked()
+                            {
+                                turn = previous;
+                            }
+                            if ui
+                                .add_enabled(next.is_some(), egui::Button::new("Next ▶"))
+                                .clicked()
+                            {
+                                turn = next;
+                            }
+                        }
+                        None => {
+                            ui.colored_label(YELLOW, "No result");
+                        }
+                    },
+                }
+            });
+            ui.separator();
+            if let Some(page) = state.catalogue.done().filter(|p| !p.hits.is_empty()) {
+                let busy = app.core.state.run.phase.is_active();
+                take = search_results(ui, page, busy);
+            }
+        });
+
+    let window = &mut app.gui.search;
+    window.open = open;
+    if search {
+        match window.form.request() {
+            Ok(request) => {
+                window.error = None;
+                app.dispatch(Action::Search(request));
+            }
+            Err(message) => window.error = Some(message),
+        }
+    }
+    if let Some(request) = turn {
+        app.dispatch(Action::Search(request));
+    }
+    if let Some(target) = take {
+        app.gui.search.open = false;
+        app.gui.buffers.target = target.clone();
+        app.dispatch(Action::SetInput(target));
+        app.dispatch(Action::Resolve);
+    }
+}
+
+/// The table of results. Returns the target of the one the user takes.
+fn search_results(ui: &mut Ui, page: &SearchPage, busy: bool) -> Option<String> {
+    let mut take = None;
+    let row_height = 20.0;
+    egui::ScrollArea::horizontal()
+        .id_salt("search results")
+        .show(ui, |ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            TableBuilder::new(ui)
+                .striped(true)
+                .sense(egui::Sense::click())
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .column(Column::exact(44.0))
+                .column(Column::exact(90.0))
+                .column(Column::exact(90.0))
+                .column(Column::exact(100.0))
+                .column(Column::remainder().at_least(160.0).clip(true))
+                .column(Column::exact(100.0))
+                .header(row_height, |mut header| {
+                    for h in ["#", "date", "type", "ark", "title", ""] {
+                        header.col(|ui| {
+                            ui.strong(h);
+                        });
+                    }
+                })
+                .body(|body| {
+                    body.rows(row_height, page.hits.len(), |mut row| {
+                        let i = row.index();
+                        let hit = &page.hits[i];
+                        let target = hit.target();
+                        row.col(|ui| {
+                            ui.label((page.start as usize + i).to_string());
+                        });
+                        row.col(|ui| {
+                            ui.label(hit.date.as_deref().unwrap_or(""));
+                        });
+                        row.col(|ui| {
+                            ui.label(hit.typedoc.as_deref().unwrap_or(""));
+                        });
+                        row.col(|ui| {
+                            ui.label(hit.ark.as_ref().map_or("?", |ark| ark.name()));
+                        });
+                        row.col(|ui| {
+                            let title = hit.title.as_deref().unwrap_or("(no title)");
+                            let authors = hit.authors.join("; ");
+                            let label = ui.label(title);
+                            if !authors.is_empty() {
+                                label.on_hover_text(authors);
+                            }
+                        });
+                        let mut clicked = false;
+                        row.col(|ui| {
+                            clicked = ui
+                                .add_enabled(
+                                    target.is_some() && !busy,
+                                    egui::Button::new("Use as target").small(),
+                                )
+                                .on_disabled_hover_text(if busy {
+                                    "A run is in progress"
+                                } else {
+                                    "This result has no ARK"
+                                })
+                                .clicked();
+                        });
+                        if (clicked || row.response().double_clicked()) && !busy {
+                            take = target;
+                        }
+                    });
+                });
+        });
+    take
 }
 
 fn pick_folder(app: &mut GuiApp) {

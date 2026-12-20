@@ -44,12 +44,14 @@ what a widget shows: the state, the actions, the engine, the formatting.
 crates/
   gallica/        SDK
   gallica-core/   application core, UI-agnostic, fully testable with a mock server
+  gallica-mcp/    the MCP server, a library: its tools drive the core
   gallica-tui/    binary `gallica`: clap subcommands + ratatui front end
   gallica-gui/    binary `gallica-gui`: eframe front end
 ```
 
-`gallica-core` depends on `gallica` only. Both front ends depend on
-`gallica-core` and never call the SDK directly.
+`gallica-core` depends on `gallica` only. The front ends and `gallica-mcp`
+depend on `gallica-core` and never call the SDK directly; both binaries start
+the server of `gallica-mcp`.
 
 ## 4. Application core (`gallica-core`)
 
@@ -149,7 +151,11 @@ resolution out of date, and the answers land in `AppState::search` as a
   words on its image. A periodical is refused: its text is searched issue by
   issue.
 
-No front end draws the searches yet, except the MCP server.
+Every front end searches the catalogue: the `search` command, the search
+windows of the two interfaces (5.3) and the MCP server. The text of a document
+is searched from the `search-text` command and the MCP server. `SearchForm` is
+what the windows let the user type, and `Searches::next_page` and
+`previous_page` turn the pages.
 
 ### 4.3 Settings
 
@@ -305,8 +311,8 @@ Both front ends show the same six panels, fed from the same `AppState`:
 Keys: `Tab`/`Shift-Tab` move focus between panels, `Enter` activates (resolve
 in Target, edit in Settings, show details in Queue), `↑↓` navigate, `s` start,
 `p` pause/resume, `c` cancel (confirmation), `r` retry failed, `?` help
-overlay, `q` quit (confirmation while running). Full-resolution runs open a
-confirmation dialog with the time estimate.
+overlay, `/` search (5.3), `q` quit (confirmation while running).
+Full-resolution runs open a confirmation dialog with the time estimate.
 
 ### 5.2 Desktop layout (eframe)
 
@@ -316,8 +322,37 @@ confirmation dialog with the time estimate.
 - `CentralPanel`: Queue as a `TableBuilder` with a selectable row; the selected
   item shows its views as thumbnails when `done`.
 - `TopBottomPanel::bottom`: Progress with buttons, and a collapsible Log.
-- Menu: File (Open job, Settings file location, Quit), Help (About, the BnF
-  quotas page).
+- Menu: File (Search the catalogue, Open job, Start or Stop MCP server,
+  Settings file location, Quit), Help (About, the BnF quotas page). While the
+  MCP server runs, its address shows at the right of the menu bar.
+
+### 5.3 Search window
+
+Searching the catalogue is a window over the panels in both interfaces, opened
+on demand (`/` in the terminal; the Search button beside the target, or the
+File menu, on the desktop). It holds the form (words, title, author, kind of
+document, years), the state of the latest search, and one page of results with
+their position, ARK, date, type and title. Taking a result (Enter in the
+terminal, "Use as target" or a double click on the desktop) closes the window,
+puts the address of the result in the target and resolves it; that is refused
+during a run. The form is kept when the window closes, and the results stay in
+`AppState::search`.
+
+Terminal keys: `↑↓` move between the lines of the form, typing edits the
+line, `←→` change the kind, `Enter` searches, `Tab` goes to the results and
+back; in the results `↑↓` select, `←→` (or `n`, `p`) turn the page, `Enter`
+takes the result, `Esc` closes.
+
+### 5.4 MCP server of the desktop application
+
+File > Start MCP server serves `gallica-mcp` over HTTP on `mcp_listen` of the
+settings (`127.0.0.1:8377` when absent), until Stop or the end of the
+application. The server has its own `App` and `Engine` but the client of the
+application (`Server::beside`), so that what an assistant asks and what the
+user downloads count against the same quotas. The settings at the time it
+starts are the defaults of its tools. As with `gallica mcp --listen`, a token
+in `GALLICA_MCP_TOKEN` is asked of the clients, clients do not choose the
+output folder, and full resolution needs `confirm_full`.
 
 Repaints are requested whenever an `Event` arrives, so the UI stays idle
 between events.
@@ -330,6 +365,11 @@ gallica plan <target> [--years A-B] [--max-issues N] [--variant V]
                                                print the plan and the estimate
 gallica download <target> --out DIR [same flags] [--yes] [--save-text]
                                                run with indicatif progress bars
+gallica search [WORDS] [--title T] [--author A] [--kind K] [--years A-B]
+               [--cql Q] [--start N] [--limit N]
+                                               print one page of catalogue results
+gallica search-text <target> WORDS [--view N]  print the pages of a document
+                                               that match, or the words on a view
 gallica tui [<target>]                         the terminal UI
 gallica mcp [--listen ADDR] [--token-file F] [--allowed-host H]
                                                MCP server on stdin and stdout, or HTTP
@@ -349,7 +389,8 @@ call changes is neither kept for the next nor saved. `info` does not build the
 plan. `download` returns when the run is over, sends progress notifications to
 a client that asked for them, cancels the run when the request is cancelled,
 and wants `confirm_full` (or `--yes` at start) for full resolution. Failures
-are tool errors; one that comes from a 403 says not to retry.
+are tool errors; one that comes from a 403 says not to retry. The server is
+the `gallica-mcp` crate, which the desktop application starts too (5.4).
 
 With `--listen` the server is reached over HTTP at `/mcp` (Streamable HTTP,
 served by axum) instead of the standard streams. An axum layer refuses with 401

@@ -1510,6 +1510,7 @@ dependencies = [
  "egui",
  "egui_extras",
  "gallica-core",
+ "gallica-mcp",
  "image",
  "lru 0.19.2",
  "rfd",
@@ -1519,20 +1520,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "gallica-tui"
+name = "gallica-mcp"
 version = "0.2.0"
 dependencies = [
  "axum",
+ "gallica-core",
+ "rmcp",
+ "serde",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "gallica-tui"
+version = "0.2.0"
+dependencies = [
  "clap",
  "crossterm",
  "futures",
  "gallica-core",
+ "gallica-mcp",
  "indicatif",
  "insta",
  "ratatui",
  "reqwest",
  "rmcp",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",

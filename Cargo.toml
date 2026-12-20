@@ -1,5 +1,11 @@
 [workspace]
-	members = ["crates/gallica", "crates/gallica-core", "crates/gallica-tui", "crates/gallica-gui"]
+	members = [
+		"crates/gallica",
+		"crates/gallica-core",
+		"crates/gallica-mcp",
+		"crates/gallica-tui",
+		"crates/gallica-gui",
+	]
 	resolver = "2"
 
 	[workspace.package]

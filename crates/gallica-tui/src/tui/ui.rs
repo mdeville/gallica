@@ -1,7 +1,8 @@
-//! Drawing the six panels.
+//! Drawing the six panels and the search window.
 
 use gallica_core::{
-    AppState, ItemState, ItemStatus, LogLevel, Phase, PlanItem, TargetStatus, format,
+    AppState, ItemState, ItemStatus, LogLevel, Lookup, Phase, PlanItem, SearchPage, TargetStatus,
+    format,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -11,7 +12,7 @@ use ratatui::widgets::{
     Block, Borders, Cell, Clear, Gauge, Paragraph, Row, Table, TableState, Wrap,
 };
 
-use super::state::{Field, Focus, SettingsRow, UiState};
+use super::state::{Field, Focus, SearchRow, SettingsRow, UiState};
 
 /// Draws the whole screen.
 pub fn draw(frame: &mut Frame, ui: &mut UiState, app: &AppState) {
@@ -43,6 +44,9 @@ pub fn draw(frame: &mut Frame, ui: &mut UiState, app: &AppState) {
     draw_log(frame, rows[3], ui);
     draw_footer(frame, rows[4], ui, app);
 
+    if ui.search.open {
+        draw_search(frame, area, ui, app);
+    }
     if let Some(confirm) = ui.confirm {
         draw_dialog(
             frame,
@@ -64,6 +68,7 @@ Up / Down         move in Settings, Queue and Log
 Left / Right      Settings: previous / next image variant
 s                 start the run        p   pause / resume
 c                 cancel the run       r   retry failed items
+/                 search the catalogue of Gallica
 x                 clear the log (Log panel)
 ?                 this help            q   quit
 
@@ -387,13 +392,17 @@ fn draw_log(frame: &mut Frame, area: Rect, ui: &UiState) {
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, ui: &UiState, app: &AppState) {
-    let keys: &str = if ui.edit.is_some() {
+    let keys: &str = if ui.search.open {
+        "Search · Esc back to the download"
+    } else if ui.edit.is_some() {
         "Enter apply · Esc cancel · Ctrl-U clear"
     } else {
         match (ui.focus, &app.run.phase) {
             (_, Phase::Running) => "p pause · c cancel · Tab focus · ? help · q quit",
             (_, Phase::Paused) => "p resume · c cancel · Tab focus · ? help · q quit",
-            (Focus::Target, _) => "Enter edit target · Tab focus · s start · ? help · q quit",
+            (Focus::Target, _) => {
+                "Enter edit target · / search · Tab focus · s start · ? help · q quit"
+            }
             (Focus::Settings, _) => {
                 "↑↓ row · Enter edit/toggle · ←→ variant · s start · ? help · q quit"
             }
@@ -402,6 +411,134 @@ fn draw_footer(frame: &mut Frame, area: Rect, ui: &UiState, app: &AppState) {
         }
     };
     frame.render_widget(Paragraph::new(Line::from(keys).dim()), area);
+}
+
+/// The search window, over the panels: the form, then one page of results.
+fn draw_search(frame: &mut Frame, area: Rect, ui: &mut UiState, app: &AppState) {
+    let popup = Rect {
+        x: area.x + area.width.min(4) / 2,
+        y: area.y + area.height.min(2) / 2,
+        width: area.width.saturating_sub(4),
+        height: area.height.saturating_sub(2),
+    };
+    if popup.width < 20 || popup.height < 10 {
+        return;
+    }
+    frame.render_widget(Clear, popup);
+    let frame_block = block("Search Gallica", true);
+    let inner = frame_block.inner(popup);
+    frame.render_widget(frame_block, popup);
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(SearchRow::ALL.len() as u16),
+            Constraint::Length(1),
+            Constraint::Min(2),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+    let search = &mut ui.search;
+
+    // The form.
+    const LABEL: usize = 8;
+    let lines: Vec<Line> = SearchRow::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let selected = !search.in_results && i == search.row;
+            let value: Span = match (search.edit(*row), search.kind) {
+                (Some(edit), _) => Span::raw(edit.text.clone()),
+                (None, Some(kind)) => Span::raw(format!("◀ {kind} ▶")),
+                (None, None) => "◀ any ▶".dim(),
+            };
+            let marker = if selected { "> " } else { "  " };
+            let label = format!("{marker}{:<LABEL$}", row.label());
+            let label = if selected { label.cyan() } else { label.into() };
+            Line::from(vec![label, value])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), rows[0]);
+    if !search.in_results
+        && let Some(edit) = search.edit(search.row())
+    {
+        let x = rows[0].x + 2 + LABEL as u16 + edit.cursor as u16;
+        let y = rows[0].y + search.row as u16;
+        frame.set_cursor_position((x.min(rows[0].x + rows[0].width.saturating_sub(1)), y));
+    }
+
+    // What happened to the latest search.
+    let page = app.search.catalogue.done();
+    let status: Line = match (&search.error, &app.search.catalogue) {
+        (Some(error), _) => error.clone().red().into(),
+        (None, Lookup::Idle) => "Enter searches. All the lines given must match."
+            .dim()
+            .into(),
+        (None, Lookup::Running) => "searching...".yellow().into(),
+        (None, Lookup::Failed(failure)) => format!("✗ {}", failure.message).red().into(),
+        (None, Lookup::Done(page)) => match page.range() {
+            Some((first, last)) => format!(
+                "{} results, {first}–{last}",
+                format::count(page.total.into())
+            )
+            .green()
+            .into(),
+            None => "No result".yellow().into(),
+        },
+    };
+    frame.render_widget(Paragraph::new(status), rows[1]);
+
+    // The results.
+    if let Some(page) = page.filter(|page| !page.hits.is_empty()) {
+        draw_results(frame, rows[2], search, page);
+    }
+
+    let keys = if search.in_results && page.is_some_and(|p| !p.hits.is_empty()) {
+        "↑↓ select · Enter take as target · ←→ page · Tab form · Esc close"
+    } else {
+        "↑↓ line · Enter search · ←→ kind · Tab results · Esc close"
+    };
+    frame.render_widget(Paragraph::new(Line::from(keys).dim()), rows[3]);
+}
+
+fn draw_results(
+    frame: &mut Frame,
+    area: Rect,
+    search: &mut super::state::SearchUi,
+    page: &SearchPage,
+) {
+    let selected = search
+        .table
+        .selected()
+        .unwrap_or(0)
+        .min(page.hits.len() - 1);
+    search.table.select(Some(selected));
+    let rows = page.hits.iter().enumerate().map(|(i, hit)| {
+        Row::new(vec![
+            Cell::from(format!("{:>5}", page.start as usize + i)),
+            Cell::from(hit.ark.as_ref().map_or("?", |ark| ark.name()).to_string()),
+            Cell::from(hit.date.clone().unwrap_or_default()),
+            Cell::from(hit.typedoc.clone().unwrap_or_default()),
+            Cell::from(hit.title.clone().unwrap_or_else(|| "?".into())),
+        ])
+    });
+    let header = Row::new(vec!["    #", "ark", "date", "type", "title"])
+        .style(Style::default().add_modifier(Modifier::BOLD));
+    let widths = [
+        Constraint::Length(5),
+        Constraint::Length(13),
+        Constraint::Length(10),
+        Constraint::Length(12),
+        Constraint::Min(10),
+    ];
+    let mut table = Table::new(rows, widths).header(header);
+    if search.in_results {
+        table = table
+            .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
+            .highlight_symbol("▶ ");
+    } else {
+        table = table.highlight_symbol("  ");
+    }
+    frame.render_stateful_widget(table, area, &mut search.table);
 }
 
 fn draw_dialog(frame: &mut Frame, area: Rect, title: &str, text: &str) {
@@ -429,7 +566,9 @@ mod tests {
     use super::*;
     use gallica_core::gallica::document::Date;
     use gallica_core::gallica::{Ark, QuotaClass};
-    use gallica_core::{Confirm, Estimate, Plan, Resolved, Run, Settings, Target};
+    use gallica_core::{
+        Confirm, DocumentKind, Estimate, Plan, Resolved, Run, SearchHit, Settings, Target,
+    };
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -604,6 +743,75 @@ mod tests {
         };
         ui.table.select(Some(1));
         insta::assert_snapshot!(render(100, 30, &mut ui, &app));
+    }
+
+    fn found() -> SearchPage {
+        let hit = |ark: &str, title: &str, date: &str| SearchHit {
+            ark: Some(Ark::new(ark).unwrap()),
+            title: Some(title.into()),
+            date: Some(date.into()),
+            typedoc: Some("fascicule".into()),
+            ..SearchHit::default()
+        };
+        SearchPage {
+            cql: String::new(),
+            total: 557,
+            start: 21,
+            next: Some(23),
+            hits: vec![
+                hit("cb34447474s", "Figaro (Paris. 1838)", "1838-1839"),
+                hit("cb34355551z", "Le Figaro (Paris. 1854)", "1854"),
+            ],
+            diagnostics: vec![],
+        }
+    }
+
+    #[test]
+    fn renders_the_search_window() {
+        let mut app = sample_state();
+        let mut ui = UiState::default();
+        ui.search.open = true;
+        for c in "figaro".chars() {
+            ui.search.title.insert(c);
+        }
+        ui.search.kind = Some(DocumentKind::Periodical);
+        let text = render(80, 24, &mut ui, &app);
+        for needle in [
+            "Search Gallica",
+            "> Words",
+            "Title   figaro",
+            "◀ periodical ▶",
+        ] {
+            assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+        }
+        assert!(text.contains("Enter searches"), "{text}");
+
+        app.search.catalogue = Lookup::Running;
+        assert!(render(80, 24, &mut ui, &app).contains("searching..."));
+
+        app.search.catalogue = Lookup::Done(found());
+        ui.search.in_results = true;
+        ui.search.table.select(Some(1));
+        let text = render(80, 24, &mut ui, &app);
+        for needle in [
+            "557 results, 21–22",
+            "   21 cb34447474s",
+            "▶    22 cb34355551z   1854       fascicule    Le Figaro (Paris. 1854)",
+            "Enter take as target",
+        ] {
+            assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+        }
+
+        app.search.catalogue = Lookup::Failed(gallica_core::Failure {
+            message: "HTTP 500".into(),
+            blocked: false,
+        });
+        assert!(render(80, 24, &mut ui, &app).contains("✗ HTTP 500"));
+        ui.search.error = Some("unknown years".into());
+        assert!(render(80, 24, &mut ui, &app).contains("unknown years"));
+        // Does not panic where it does not fit.
+        let _ = render(20, 8, &mut ui, &app);
+        let _ = render(30, 12, &mut ui, &app);
     }
 
     #[test]

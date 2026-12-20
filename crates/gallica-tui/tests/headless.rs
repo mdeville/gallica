@@ -174,3 +174,92 @@ fn blocked_is_told_from_the_status() {
         ExitCode::from(gallica_tui::EXIT_USAGE)
     );
 }
+
+#[test]
+fn search_commands() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(mock_gallica());
+    let out = tempfile::tempdir().unwrap();
+    let config = out.path().join("config.toml");
+    let base = server.uri();
+    let with = |args: &[&str]| -> Vec<String> {
+        let common = [
+            "--config",
+            config.to_str().unwrap(),
+            "--base-url",
+            base.as_str(),
+            "--no-quotas",
+            "--min-interval-ms",
+            "0",
+        ];
+        args.iter().chain(&common).map(|s| s.to_string()).collect()
+    };
+    let asked = || rt.block_on(server.received_requests()).unwrap();
+    let query = |name: &str| -> Option<String> {
+        let requests = asked();
+        let value = requests.last()?.url.query_pairs().find(|(k, _)| k == name);
+        value.map(|(_, v)| v.into_owned())
+    };
+
+    let search = ["search", "belles", "images", "--kind", "periodical"];
+    assert_eq!(run(&with(&search)), ExitCode::SUCCESS);
+    assert_eq!(
+        query("query").unwrap(),
+        r#"(gallica all "belles images") and (dc.type all "fascicule")"#
+    );
+    assert_eq!(query("maximumRecords").unwrap(), "20");
+    // The years of the command line are those of publication.
+    let search = [
+        "search", "--title", "figaro", "--years", "1838", "--start", "21",
+    ];
+    assert_eq!(run(&with(&search)), ExitCode::SUCCESS);
+    assert!(query("query").unwrap().contains("1838/01/01"));
+    assert_eq!(query("startRecord").unwrap(), "21");
+
+    let text = ["search-text", "bpt6k961263c", "paris"];
+    assert_eq!(run(&with(&text)), ExitCode::SUCCESS);
+    assert_eq!(query("query").unwrap(), "paris");
+    let text = ["search-text", "bpt6k961263c", "paris", "--view", "1"];
+    assert_eq!(run(&with(&text)), ExitCode::SUCCESS);
+    assert_eq!(query("page").unwrap(), "1");
+
+    // Nothing to search, and a periodical: no request.
+    let before = asked().len();
+    let usage = ExitCode::from(gallica_tui::EXIT_USAGE);
+    assert_eq!(run(&with(&["search"])), usage);
+    assert_eq!(run(&with(&["search", "x", "--kind", "novel"])), usage);
+    assert_eq!(run(&with(&["search-text", "cb327110547", "paris"])), usage);
+    assert_eq!(asked().len(), before);
+}
+
+#[test]
+fn a_blocked_search_exits_with_3() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+        server
+    });
+    let out = tempfile::tempdir().unwrap();
+    let config = out.path().join("config.toml");
+    let base = server.uri();
+    for command in [
+        &["search", "figaro"][..],
+        &["search-text", "bpt6k961263c", "paris"],
+    ] {
+        let mut args = command.to_vec();
+        args.extend([
+            "--config",
+            config.to_str().unwrap(),
+            "--base-url",
+            base.as_str(),
+            "--no-quotas",
+            "--min-interval-ms",
+            "0",
+        ]);
+        assert_eq!(run(&args), ExitCode::from(gallica_tui::EXIT_BLOCKED));
+    }
+}

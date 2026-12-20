@@ -1,6 +1,6 @@
 //! UI-only state: focus, edits, dialogs, scroll positions.
 
-use gallica_core::{Confirm, LogBuffer, LogEntry};
+use gallica_core::{Confirm, DocumentKind, LogBuffer, LogEntry, SearchForm};
 use ratatui::widgets::TableState;
 
 /// Which panel has the focus.
@@ -99,6 +99,8 @@ pub enum Field {
     Contact,
     /// Width for the `width:<px>` variant.
     Width,
+    /// A line of the search window, which keeps its own edits.
+    Search,
 }
 
 /// An edit in progress.
@@ -186,6 +188,127 @@ fn byte_index(s: &str, char_idx: usize) -> usize {
         .unwrap_or(s.len())
 }
 
+/// Lines of the form of the search window, in display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchRow {
+    /// Words to find anywhere.
+    Text,
+    /// Words of the title.
+    Title,
+    /// Words of the name of an author.
+    Author,
+    /// Kind of document.
+    Kind,
+    /// Years of publication.
+    Years,
+}
+
+impl SearchRow {
+    /// All rows in order.
+    pub const ALL: [SearchRow; 5] = [
+        SearchRow::Text,
+        SearchRow::Title,
+        SearchRow::Author,
+        SearchRow::Kind,
+        SearchRow::Years,
+    ];
+
+    /// Label shown in the window.
+    pub fn label(self) -> &'static str {
+        match self {
+            SearchRow::Text => "Words",
+            SearchRow::Title => "Title",
+            SearchRow::Author => "Author",
+            SearchRow::Kind => "Kind",
+            SearchRow::Years => "Years",
+        }
+    }
+}
+
+/// The search window: what is typed in its form and where the cursor is.
+/// The results are in the application state.
+#[derive(Debug)]
+pub struct SearchUi {
+    /// The window is shown.
+    pub open: bool,
+    /// The keys go to the results rather than to the form.
+    pub in_results: bool,
+    /// Selected line of the form.
+    pub row: usize,
+    /// Words to find anywhere.
+    pub text: Edit,
+    /// Words of the title.
+    pub title: Edit,
+    /// Words of the name of an author.
+    pub author: Edit,
+    /// Kind of document, or any.
+    pub kind: Option<DocumentKind>,
+    /// Years of publication.
+    pub years: Edit,
+    /// Results table state (selection, scroll).
+    pub table: TableState,
+    /// What is wrong with the form or with the choice.
+    pub error: Option<String>,
+}
+
+impl Default for SearchUi {
+    fn default() -> Self {
+        let empty = || Edit::new(Field::Search, String::new());
+        SearchUi {
+            open: false,
+            in_results: false,
+            row: 0,
+            text: empty(),
+            title: empty(),
+            author: empty(),
+            kind: None,
+            years: empty(),
+            table: TableState::default(),
+            error: None,
+        }
+    }
+}
+
+impl SearchUi {
+    /// The selected line of the form.
+    pub fn row(&self) -> SearchRow {
+        SearchRow::ALL[self.row.min(SearchRow::ALL.len() - 1)]
+    }
+
+    /// The text of a line, if it is one that is typed.
+    pub fn edit(&self, row: SearchRow) -> Option<&Edit> {
+        match row {
+            SearchRow::Text => Some(&self.text),
+            SearchRow::Title => Some(&self.title),
+            SearchRow::Author => Some(&self.author),
+            SearchRow::Years => Some(&self.years),
+            SearchRow::Kind => None,
+        }
+    }
+
+    /// The text of the selected line, to type in.
+    pub fn edit_mut(&mut self) -> Option<&mut Edit> {
+        match self.row() {
+            SearchRow::Text => Some(&mut self.text),
+            SearchRow::Title => Some(&mut self.title),
+            SearchRow::Author => Some(&mut self.author),
+            SearchRow::Years => Some(&mut self.years),
+            SearchRow::Kind => None,
+        }
+    }
+
+    /// What the form asks for.
+    pub fn form(&self) -> SearchForm {
+        SearchForm {
+            text: self.text.text.clone(),
+            title: self.title.text.clone(),
+            author: self.author.text.clone(),
+            kind: self.kind,
+            years: self.years.text.clone(),
+        }
+    }
+}
+
 /// All UI-only state.
 #[derive(Debug, Default)]
 pub struct UiState {
@@ -207,6 +330,8 @@ pub struct UiState {
     pub show_help: bool,
     /// Pending question.
     pub confirm: Option<Confirm>,
+    /// The search window.
+    pub search: SearchUi,
 }
 
 impl UiState {

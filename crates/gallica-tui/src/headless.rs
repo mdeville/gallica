@@ -6,7 +6,8 @@ use std::time::Duration;
 use gallica_core::engine::{EventReceiver, channel};
 use gallica_core::log::LogLayer;
 use gallica_core::{
-    Action, App, Command, Engine, Event, LogLevel, Phase, Resolved, TargetStatus, format,
+    Action, App, AppState, Command, Engine, Event, Failure, LogLevel, Lookup, Phase, Resolved,
+    SearchPage, SearchRequest, TargetStatus, TextMatches, TextSearchRequest, format,
 };
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 
@@ -85,6 +86,132 @@ pub async fn run(cli: &Cli, printer: &Printer, mode: Mode, target: &str) -> u8 {
         interrupted: false,
     };
     driver.run(target).await
+}
+
+/// Searches the catalogue, prints one page of results and returns the exit
+/// code.
+pub async fn search(cli: &Cli, request: SearchRequest) -> u8 {
+    let answer = lookup(cli, Action::Search(request), |state| {
+        answered(&state.search.catalogue)
+    });
+    match answer.await {
+        Ok(page) => {
+            print_results(&page);
+            0
+        }
+        Err(code) => code,
+    }
+}
+
+/// Searches the text of a document, prints the matches and returns the exit
+/// code.
+pub async fn search_text(cli: &Cli, request: TextSearchRequest) -> u8 {
+    let answer = lookup(cli, Action::SearchText(request), |state| {
+        answered(&state.search.text)
+    });
+    match answer.await {
+        Ok(matches) => {
+            print_matches(&matches);
+            0
+        }
+        Err(code) => code,
+    }
+}
+
+/// The answer of a search, once it is there.
+fn answered<T: Clone>(lookup: &Lookup<T>) -> Option<Result<T, Failure>> {
+    match lookup {
+        Lookup::Idle | Lookup::Running => None,
+        Lookup::Done(answer) => Some(Ok(answer.clone())),
+        Lookup::Failed(failure) => Some(Err(failure.clone())),
+    }
+}
+
+/// Sends one action and waits for what `answer` finds in the state. The log
+/// says why there is none; the error is the exit code.
+async fn lookup<T>(
+    cli: &Cli,
+    action: Action,
+    answer: impl Fn(&AppState) -> Option<Result<T, Failure>>,
+) -> Result<T, u8> {
+    let usage = |e: String| {
+        eprintln!("error: {e}");
+        EXIT_USAGE
+    };
+    let (settings, _) = load_settings(cli).map_err(usage)?;
+    let (tx, mut rx) = channel();
+    let mut engine = Engine::new(&settings, tx, tokio::runtime::Handle::current())
+        .map_err(|e| usage(e.to_string()))?;
+    let mut app = App::new(settings);
+    for command in app.update(action) {
+        engine.execute(command);
+    }
+    loop {
+        match answer(&app.state) {
+            Some(Ok(answer)) => return Ok(answer),
+            Some(Err(failure)) if failure.blocked => return Err(EXIT_BLOCKED),
+            Some(Err(_)) => return Err(EXIT_USAGE),
+            None => {}
+        }
+        let event = rx.recv().await.ok_or(EXIT_USAGE)?;
+        for command in app.apply(event) {
+            engine.execute(command);
+        }
+    }
+}
+
+fn print_results(page: &SearchPage) {
+    let Some((first, last)) = page.range() else {
+        println!("No result");
+        return;
+    };
+    println!(
+        "{} results, {first}–{last}",
+        format::count(page.total.into())
+    );
+    for (i, hit) in page.hits.iter().enumerate() {
+        println!(
+            "{:>5}  {:<13} {:<11} {:<12} {}",
+            first + i as u32,
+            hit.ark.as_ref().map_or("?", |ark| ark.name()),
+            hit.date.as_deref().unwrap_or(""),
+            hit.typedoc.as_deref().unwrap_or(""),
+            hit.title.as_deref().unwrap_or("?"),
+        );
+    }
+    if let Some(next) = page.next {
+        println!("More with --start {next}");
+    }
+}
+
+fn print_matches(matches: &TextMatches) {
+    let ark = matches.ark.as_ref().map_or("?", |ark| ark.name());
+    match matches.view {
+        Some(view) => println!(
+            "{} words match \"{}\" on view {view} of {ark}",
+            matches.count, matches.query
+        ),
+        None => println!(
+            "{} pages match \"{}\" in {ark}",
+            matches.count, matches.query
+        ),
+    }
+    for found in &matches.matches {
+        if let Some(view) = found.page
+            && !found.excerpt.is_empty()
+        {
+            println!("{:>7}  {}", format!("f{view}"), found.excerpt);
+        }
+        if let (Some(width), Some(height)) = (found.page_width, found.page_height) {
+            println!("  image of {width}×{height} px");
+        }
+        for word in &found.words {
+            println!(
+                "  x {:<6} y {:<6} {}×{}",
+                word.x, word.y, word.width, word.height
+            );
+        }
+    }
 }
 
 struct Driver {

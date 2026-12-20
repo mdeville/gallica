@@ -10,17 +10,14 @@
 	path = "src/main.rs"
 
 [dependencies]
-	axum.workspace = true
 	clap.workspace = true
 	crossterm.workspace = true
 	futures.workspace = true
 	gallica-core = { path = "../gallica-core" }
+	gallica-mcp = { path = "../gallica-mcp" }
 	indicatif.workspace = true
 	ratatui.workspace = true
-	rmcp.workspace = true
-	serde.workspace = true
 	tokio = { workspace = true, features = ["signal"] }
-	tokio-util.workspace = true
 	tracing.workspace = true
 
 [dev-dependencies]
@@ -29,4 +26,5 @@
 	reqwest.workspace = true
 	serde_json.workspace = true
 	tempfile = "3"
+	tokio-util.workspace = true
 	wiremock = "0.6"

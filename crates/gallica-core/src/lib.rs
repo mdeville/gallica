@@ -32,7 +32,7 @@ pub use log::{LogBuffer, LogEntry, LogLevel, Verbosity};
 pub use messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
 pub use prompt::Confirm;
 pub use search::{
-    DocumentKind, Lookup, SearchHit, SearchPage, SearchRequest, Searches, TextMatches,
+    DocumentKind, Lookup, SearchForm, SearchHit, SearchPage, SearchRequest, Searches, TextMatches,
     TextSearchRequest,
 };
 pub use settings::{Settings, VariantSpec};

@@ -11,6 +11,7 @@ use gallica::Ark;
 use gallica::document::{ContentMatch, ContentSearchResults};
 use gallica::sru::{self, Cql, Relation, SearchRecord, SearchResults};
 
+use crate::format;
 use crate::messages::Failure;
 
 /// Results asked for when a request does not say.
@@ -68,6 +69,23 @@ impl DocumentKind {
             DocumentKind::Object => "object",
             DocumentKind::Video => "video",
         }
+    }
+
+    /// The kind after (`forward`) or before this choice, in menu order, where
+    /// "any kind" (`None`) sits between the last and the first.
+    pub fn cycle(current: Option<DocumentKind>, forward: bool) -> Option<DocumentKind> {
+        let all = DocumentKind::ALL;
+        let choices = all.len() + 1;
+        let index = match current {
+            None => 0,
+            Some(kind) => 1 + all.iter().position(|k| *k == kind).unwrap_or(0),
+        };
+        let next = if forward {
+            (index + 1) % choices
+        } else {
+            (index + choices - 1) % choices
+        };
+        next.checked_sub(1).map(|i| all[i])
     }
 
     /// The value of `dc.type` in the catalogue.
@@ -206,6 +224,38 @@ impl SearchRequest {
     }
 }
 
+/// The criteria of a catalogue search as a front end lets the user type
+/// them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchForm {
+    /// Words to find anywhere.
+    pub text: String,
+    /// Words of the title.
+    pub title: String,
+    /// Words of the name of an author.
+    pub author: String,
+    /// The kind of document, or any.
+    pub kind: Option<DocumentKind>,
+    /// Years of publication, as `1921`, `1921-1925` or nothing.
+    pub years: String,
+}
+
+impl SearchForm {
+    /// The search of the first page, or what is wrong with the form.
+    pub fn request(&self) -> Result<SearchRequest, String> {
+        let request = SearchRequest {
+            text: self.text.trim().to_string(),
+            title: self.title.trim().to_string(),
+            author: self.author.trim().to_string(),
+            kind: self.kind,
+            years: format::parse_years(&self.years)?,
+            ..SearchRequest::default()
+        };
+        request.cql()?;
+        Ok(request)
+    }
+}
+
 /// One page of results of a catalogue search.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchPage {
@@ -227,10 +277,12 @@ impl SearchPage {
     /// Reads the answer of the SDK to `query`.
     pub fn new(query: &sru::SearchQuery, results: SearchResults) -> SearchPage {
         let end = query.start_record + results.records.len() as u32;
+        // The server counts from the page it thinks it gave: its word is
+        // taken only when it moves forward.
         let next = results
             .next_record_position
-            .unwrap_or(end)
-            .max(query.start_record);
+            .filter(|next| *next > query.start_record)
+            .unwrap_or(end);
         SearchPage {
             cql: query.cql.clone(),
             total: results.number_of_records,
@@ -243,11 +295,17 @@ impl SearchPage {
     }
 }
 
+impl SearchPage {
+    /// The positions of the first and of the last result of this page.
+    pub fn range(&self) -> Option<(u32, u32)> {
+        let count = u32::try_from(self.hits.len()).ok()?;
+        (count > 0).then(|| (self.start, self.start + count - 1))
+    }
+}
+
 /// One result of a catalogue search.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchHit {
-    /// Position among all the results, from 1.
-    pub position: Option<u32>,
     /// What to resolve and download: a periodical or a document.
     pub ark: Option<Ark>,
     /// Title.
@@ -272,7 +330,6 @@ impl SearchHit {
     fn new(record: &SearchRecord) -> SearchHit {
         let dc = &record.dc;
         SearchHit {
-            position: record.position,
             ark: record.ark(),
             title: dc.title().map(str::to_string),
             authors: dc.creators.clone(),
@@ -283,6 +340,13 @@ impl SearchHit {
             views: dc.view_count(),
             thumbnail: record.thumbnail.clone(),
         }
+    }
+}
+
+impl SearchHit {
+    /// What to give as a target to download this result.
+    pub fn target(&self) -> Option<String> {
+        self.ark.as_ref().map(|ark| ark.gallica_url().to_string())
     }
 }
 
@@ -368,6 +432,22 @@ pub struct Searches {
     pub text: Lookup<TextMatches>,
 }
 
+impl Searches {
+    /// The search of the page after the one shown, if there is one.
+    pub fn next_page(&self) -> Option<SearchRequest> {
+        let next = self.catalogue.done()?.next?;
+        Some(self.request.clone()?.from(next))
+    }
+
+    /// The search of the page before the one shown, if there is one.
+    pub fn previous_page(&self) -> Option<SearchRequest> {
+        let page = self.catalogue.done()?;
+        let request = self.request.clone()?;
+        let start = page.start.saturating_sub(request.limit.max(1)).max(1);
+        (page.start > 1).then(|| request.from(start))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,6 +505,66 @@ mod tests {
         // The last page, and a page past the end.
         assert_eq!(SearchPage::new(&query, results(50, 90, None)).next, None);
         assert_eq!(SearchPage::new(&query, results(0, 30, None)).next, None);
+    }
+
+    #[test]
+    fn reads_a_form() {
+        let mut form = SearchForm {
+            title: " figaro ".into(),
+            years: "1925-1921".into(),
+            ..SearchForm::default()
+        };
+        let request = form.request().unwrap();
+        assert_eq!(request.title, "figaro");
+        assert_eq!(request.years, Some((1921, 1925)));
+        assert_eq!((request.start, request.limit), (1, DEFAULT_LIMIT));
+        form.years = "long ago".into();
+        assert!(form.request().is_err());
+        assert!(SearchForm::default().request().is_err());
+    }
+
+    #[test]
+    fn turns_pages() {
+        let mut searches = Searches::default();
+        assert_eq!(searches.next_page(), None);
+        assert_eq!(searches.previous_page(), None);
+        let request = SearchRequest::text("x");
+        let page = |start: u32, next: Option<u32>| SearchPage {
+            start,
+            next,
+            total: 45,
+            hits: vec![SearchHit::default(); 20],
+            ..SearchPage::default()
+        };
+        searches.request = Some(request.clone());
+        searches.catalogue = Lookup::Done(page(1, Some(21)));
+        assert_eq!(searches.next_page(), Some(request.clone().from(21)));
+        assert_eq!(searches.previous_page(), None);
+        assert_eq!(page(1, Some(21)).range(), Some((1, 20)));
+
+        searches.request = Some(request.clone().from(41));
+        searches.catalogue = Lookup::Done(page(41, None));
+        assert_eq!(searches.next_page(), None);
+        assert_eq!(searches.previous_page(), Some(request.clone().from(21)));
+        // A page that does not start on a multiple of the size.
+        searches.request = Some(request.clone().from(5));
+        searches.catalogue = Lookup::Done(page(5, Some(25)));
+        assert_eq!(searches.previous_page(), Some(request.from(1)));
+        assert_eq!(SearchPage::default().range(), None);
+    }
+
+    #[test]
+    fn cycles_kinds() {
+        let mut kind = None;
+        let mut seen = vec![];
+        for _ in 0..=DocumentKind::ALL.len() {
+            kind = DocumentKind::cycle(kind, true);
+            seen.push(kind);
+        }
+        assert_eq!(seen.first(), Some(&Some(DocumentKind::Book)));
+        assert_eq!(seen.last(), Some(&None));
+        assert_eq!(DocumentKind::cycle(None, false), Some(DocumentKind::Video));
+        assert_eq!(DocumentKind::cycle(Some(DocumentKind::Book), false), None);
     }
 
     #[test]

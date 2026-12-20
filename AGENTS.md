@@ -34,10 +34,12 @@ Tools come from the Nix dev shell. Outside it (no direnv), prefix commands with
 ## Architecture
 
 `gallica` (SDK) ← `gallica-core` (application logic) ← `gallica-tui` (binary
-`gallica`: headless commands and terminal UI) and `gallica-gui`.
+`gallica`: headless commands and terminal UI) and `gallica-gui`. `gallica-mcp`
+is the MCP server, a library over the core that both binaries start.
 
-- Front ends depend on `gallica-core` only. They use SDK types through its
-  `gallica_core::gallica` re-export and never make SDK calls.
+- Front ends, `gallica-mcp` included, depend on `gallica-core` for Gallica.
+  They use SDK types through its `gallica_core::gallica` re-export and never
+  make SDK calls.
 - `App::update(Action)` and `App::apply(Event)` are state transitions without
   I/O that return `Command`s. `Engine` executes those and sends `Event`s back.
   I/O belongs in the engine.
@@ -65,6 +67,8 @@ Behaviour to preserve:
 - The core and TUI tests read the SDK's fixtures by relative path.
   `nix/crate2nix.nix` copies them in for `nix flake check`; update it if another
   crate needs them.
+- The tests of `gallica-mcp` over a mock Gallica are in `crates/gallica-tui/tests/mcp.rs`,
+  beside the mock they share with the headless tests.
 - The TUI is tested with ratatui's `TestBackend`. The GUI has almost no tests:
   say so when a GUI change has not been checked by eye.
 

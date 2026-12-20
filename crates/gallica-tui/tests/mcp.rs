@@ -7,7 +7,7 @@ use std::path::Path;
 
 use gallica_core::Settings;
 use gallica_core::gallica::Quotas;
-use gallica_tui::mcp::{Server, http};
+use gallica_mcp::{Server, http};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::service::{RoleClient, RunningService};
@@ -439,4 +439,58 @@ async fn searches_the_text_of_a_document() {
         Some(true)
     );
     assert_eq!(gallica.received_requests().await.unwrap().len(), asked);
+}
+
+/// As the desktop application starts it: beside an engine that runs, on its
+/// client, until it is stopped.
+#[tokio::test]
+async fn starts_beside_an_application() {
+    let gallica = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let settings = settings(&gallica, out.path());
+    let (tx, _rx) = gallica_core::engine::channel();
+    let handle = tokio::runtime::Handle::current();
+    let engine = gallica_core::Engine::new(&settings, tx, handle.clone()).unwrap();
+
+    let server = Server::beside(settings, engine.client().clone(), handle);
+    let addr = "127.0.0.1:0".parse().unwrap();
+    let mut running = http::start(server, addr, None, vec![]).await.unwrap();
+    assert!(!running.authenticated());
+    assert_ne!(running.addr().port(), 0);
+    assert!(running.url().ends_with("/mcp"));
+
+    let config = StreamableHttpClientTransportConfig::with_uri(running.url());
+    let transport = StreamableHttpClientTransport::from_config(config);
+    let client = ().serve(transport).await.unwrap();
+    let result = call(&client, "info", json!({"target": "cb327110547"})).await;
+    assert_eq!(answer(&result)["kind"], "periodical");
+    // Full resolution is not agreed to in advance.
+    let args = json!({"target": "cb327110547", "years": "1921", "variant": "full"});
+    assert!(error(&call(&client, "download", args).await).contains("confirm_full"));
+
+    // The address is taken while it runs, and free once it is stopped.
+    let taken = Server::new(self::settings(&gallica, out.path()), false).unwrap();
+    assert!(
+        http::start(taken, running.addr(), None, vec![])
+            .await
+            .is_err()
+    );
+    drop(client);
+    running.stop();
+    tokio::time::timeout(std::time::Duration::from_secs(10), running.stopped())
+        .await
+        .expect("the server stops");
+    assert!(running.is_finished());
+    assert!(initialize_fails(&running.url()).await);
+}
+
+async fn initialize_fails(url: &str) -> bool {
+    reqwest::Client::new()
+        .post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .body(INITIALIZE)
+        .send()
+        .await
+        .is_err()
 }

@@ -89,6 +89,10 @@ impl GuiApp {
         if resync {
             self.gui.buffers.sync_from(&self.core.state);
         }
+        // The server may stop by itself.
+        if self.gui.mcp.as_ref().is_some_and(|mcp| mcp.is_finished()) {
+            self.gui.mcp = None;
+        }
         if let Some(rx) = &self.gui.folder_picker {
             match rx.try_recv() {
                 Ok(Some(path)) => {
@@ -110,6 +114,40 @@ impl GuiApp {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
+    }
+
+    /// Starts the MCP server on the address of the settings, for assistants
+    /// on this machine. It works beside the application, on the same client,
+    /// so that both count against the same quotas; the settings of now are
+    /// the defaults of its tools.
+    pub fn start_mcp(&mut self) {
+        if self.gui.mcp.is_some() {
+            return;
+        }
+        let settings = self.core.state.settings.clone();
+        let addr = settings.mcp_listen();
+        let server = gallica_mcp::Server::beside(
+            settings,
+            self.engine.client().clone(),
+            self.handle.clone(),
+        );
+        let started = gallica_mcp::http::token(None).and_then(|token| {
+            self.handle
+                .block_on(gallica_mcp::http::start(server, addr, token, vec![]))
+        });
+        match started {
+            Ok(running) => self.gui.mcp = Some(running),
+            Err(e) => self.core.log(
+                LogLevel::Error,
+                format!("The MCP server did not start: {e}"),
+            ),
+        }
+    }
+
+    /// Stops the MCP server.
+    pub fn stop_mcp(&mut self) {
+        // Dropping it stops it.
+        self.gui.mcp = None;
     }
 
     /// Asks before quitting if a run is active, else quits.
@@ -154,6 +192,7 @@ impl eframe::App for GuiApp {
         panels::bottom_panel(self, ui);
         panels::queue_panel(self, ui);
         panels::dialogs(self, &ctx);
+        panels::search_window(self, &ctx);
 
         if self.core.state.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

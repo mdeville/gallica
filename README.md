@@ -32,10 +32,20 @@ gallica plan https://gallica.bnf.fr/ark:/12148/cb327110547/ --years 1921-1925
 gallica download https://gallica.bnf.fr/ark:/12148/cb327110547/ \
     --years 1921-1925 --out ~/Gallica --contact you@example.org
 
+# Find something to download: one page of the catalogue, with the ARKs
+gallica search belles images --kind periodical --years 1900-1930
+gallica search --title "petit journal" --author hugo --start 21
+
+# Where does a document mention something? (pages with an excerpt)
+gallica search-text bpt6k961263c exposition coloniale
+
 # Interactive
 gallica tui
 gallica-gui
 ```
+
+Both interfaces search the catalogue too: `/` in the terminal UI, the Search
+button in the GUI. Taking a result makes it the target.
 
 Files land in `<out>/<ark> - <title>/<year>/<date> <ark>/f0001.jpg` with a
 `metadata.json` per issue and a `done.json` marker; running the same target
@@ -86,6 +96,11 @@ gallica mcp --listen 127.0.0.1:8080 --allowed-host gallica.example.org \
 { "mcpServers": { "gallica": { "type": "http", "url": "https://gallica.example.org/mcp",
     "headers": { "Authorization": "Bearer <token>" } } } }
 ```
+
+The GUI starts the same HTTP server from File > Start MCP server, on
+`127.0.0.1:8377` unless `mcp_listen` in the settings (or `GALLICA_MCP_LISTEN`)
+says otherwise. It shares the quotas of the application, takes the settings of
+the moment as defaults, and stops with Stop MCP server or with the application.
 
 The server speaks plain HTTP: put a reverse proxy with TLS in front of it
 before it is reached from another machine, or the token travels in clear.

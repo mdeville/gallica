@@ -15,6 +15,7 @@
 	egui.workspace = true
 	egui_extras.workspace = true
 	gallica-core = { path = "../gallica-core" }
+	gallica-mcp = { path = "../gallica-mcp" }
 	image.workspace = true
 	lru.workspace = true
 	rfd.workspace = true

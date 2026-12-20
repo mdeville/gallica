@@ -63,7 +63,13 @@ impl Engine {
                 let _ = hook_tx.send(Event::QuotaWait { class, wait });
             })
             .build()?;
-        Ok(Engine {
+        Ok(Engine::with_client(client, tx, handle))
+    }
+
+    /// Builds an engine on a client that exists, such as the one of another
+    /// engine: both then count against the same quotas.
+    pub fn with_client(client: Client, tx: EventSender, handle: tokio::runtime::Handle) -> Engine {
+        Engine {
             client,
             tx,
             handle,
@@ -76,7 +82,7 @@ impl Engine {
             save: None,
             issues: IssueCache::default(),
             config_path: None,
-        })
+        }
     }
 
     /// Saves settings to this file instead of the platform config file.

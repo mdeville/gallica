@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
-use gallica_core::{Settings, VariantSpec, Verbosity, format};
+use gallica_core::search::DEFAULT_LIMIT;
+use gallica_core::{DocumentKind, Settings, VariantSpec, Verbosity, format};
 
 /// Bulk downloader for Gallica, the digital library of the BnF.
 #[derive(Debug, Parser)]
@@ -55,7 +56,8 @@ pub struct Overrides {
     #[arg(long, global = true, value_name = "VARIANT")]
     pub variant: Option<VariantSpec>,
 
-    /// Year range for a periodical, e.g. 1921-1925 or 1921.
+    /// Year range for a periodical, e.g. 1921-1925 or 1921. With `search`,
+    /// the years of publication.
     #[arg(long, global = true, value_name = "FROM-TO", value_parser = parse_years)]
     pub years: Option<(u16, u16)>,
 
@@ -142,6 +144,50 @@ pub enum Command {
         /// Gallica URL or ARK.
         target: String,
     },
+    /// Search the catalogue of Gallica and list the results with their ARKs.
+    /// The criteria given must all hold; --years is one of them.
+    Search {
+        /// Words to find anywhere: in the record or in the text.
+        words: Vec<String>,
+
+        /// Words of the title.
+        #[arg(long, value_name = "WORDS")]
+        title: Option<String>,
+
+        /// Words of the name of an author.
+        #[arg(long, value_name = "WORDS")]
+        author: Option<String>,
+
+        /// Kind of document: book, periodical, manuscript, image, map, score,
+        /// sound, object or video.
+        #[arg(long, value_name = "KIND")]
+        kind: Option<DocumentKind>,
+
+        /// A CQL query sent as it is, instead of the criteria.
+        #[arg(long, value_name = "QUERY", conflicts_with_all = ["words", "title", "author", "kind"])]
+        cql: Option<String>,
+
+        /// Position of the first result.
+        #[arg(long, value_name = "N", default_value_t = 1)]
+        start: u32,
+
+        /// Number of results, 50 at most.
+        #[arg(long, value_name = "N", default_value_t = DEFAULT_LIMIT)]
+        limit: u32,
+    },
+    /// Search the text of one document and list the pages that match.
+    SearchText {
+        /// Gallica URL or ARK of a document: a book, or one issue.
+        target: String,
+
+        /// The words to find.
+        #[arg(required = true)]
+        words: Vec<String>,
+
+        /// List where the words are on the image of this view instead.
+        #[arg(long, value_name = "N")]
+        view: Option<u32>,
+    },
     /// Open the terminal UI.
     Tui {
         /// Gallica URL or ARK to start with.
@@ -152,9 +198,6 @@ pub enum Command {
     /// defaults of its tools.
     Mcp(McpArgs),
 }
-
-/// Environment variable holding the bearer token of the HTTP server.
-pub const MCP_TOKEN_ENV: &str = "GALLICA_MCP_TOKEN";
 
 /// How the MCP server is reached.
 #[derive(Debug, Clone, Default, Args)]
@@ -219,6 +262,29 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(cli.command, Some(Command::Download { .. })));
+        let search = Cli::try_parse_from([
+            "gallica",
+            "search",
+            "belles",
+            "images",
+            "--kind",
+            "Periodical",
+            "--years",
+            "1921",
+        ])
+        .unwrap();
+        match search.command {
+            Some(Command::Search {
+                words, kind, limit, ..
+            }) => {
+                assert_eq!(words, ["belles", "images"]);
+                assert_eq!(kind, Some(DocumentKind::Periodical));
+                assert_eq!(limit, 20);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(Cli::try_parse_from(["gallica", "search", "x", "--cql", "y"]).is_err());
+        assert!(Cli::try_parse_from(["gallica", "search-text", "bpt6k961263c"]).is_err());
         assert_eq!(cli.overrides.variant, Some(VariantSpec::Width(800)));
         assert_eq!(cli.overrides.years, Some((1921, 1921)));
         assert!(cli.overrides.yes);
