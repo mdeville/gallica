@@ -1,5 +1,6 @@
 //! Resolving a target and building its plan.
 
+use rust_i18n::t;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -7,10 +8,11 @@ use futures::{StreamExt, TryStreamExt};
 use gallica::document::Issue;
 use gallica::{Ark, Client, Error as SdkError, Resource};
 
-use super::{EventSender, is_blocked};
+use super::{EventSender, failure, is_blocked};
 use crate::log::LogLevel;
-use crate::messages::Event;
+use crate::messages::{Event, Failure};
 use crate::plan;
+use crate::search::{SearchPage, SearchRequest, TextMatches, TextSearchRequest};
 use crate::settings::Settings;
 use crate::state::{Plan, PlanItem, Resolved};
 
@@ -119,7 +121,7 @@ pub(super) async fn build_plan(
                 .collect();
             if selected.is_empty() {
                 return Err(SdkError::InvalidArgument(
-                    "no year of this periodical is within the selected range".into(),
+                    t!("no year of this periodical is within the selected range").into_owned(),
                 ));
             }
             // With a maximum, the first years may be enough: ask one by one.
@@ -137,8 +139,8 @@ pub(super) async fn build_plan(
                 && let Some((year, list, fetched)) = lists.try_next().await?
             {
                 if fetched {
-                    let message = format!("{year}: {} issues", list.len());
-                    let _ = tx.send(Event::Log(LogLevel::Info, message));
+                    let message = t!("%{year}: %{count} issues", year = year, count = list.len());
+                    let _ = tx.send(Event::Log(LogLevel::Info, message.into_owned()));
                 }
                 for issue in list.iter().take(max - items.len()) {
                     items.push(PlanItem {
@@ -171,4 +173,43 @@ pub(super) async fn build_plan(
     }
     let estimate = plan::estimate(resolved, &items, settings);
     Ok(Plan { items, estimate })
+}
+
+/// Asks the catalogue for one page of results.
+pub(super) async fn search(client: &Client, search: &SearchRequest) -> Result<SearchPage, Failure> {
+    let query = search.query().map_err(invalid)?;
+    let results = client.search(query.clone()).await.map_err(failure)?;
+    Ok(SearchPage::new(&query, results))
+}
+
+/// Searches the text of one document.
+pub(super) async fn search_text(
+    client: &Client,
+    search: &TextSearchRequest,
+) -> Result<TextMatches, Failure> {
+    let ark = match Resource::parse(search.target.trim()).map_err(failure)? {
+        Resource::Document { ark, .. } => ark,
+        Resource::Periodical { ark } => {
+            return Err(invalid(
+                t!(
+                    "%{ark} is a periodical: the text is searched in one issue at a time",
+                    ark = ark.name()
+                )
+                .into_owned(),
+            ));
+        }
+    };
+    let results = client
+        .content_search(&ark, search.query.trim(), search.view)
+        .await
+        .map_err(failure)?;
+    Ok(TextMatches::new(ark, search, results))
+}
+
+/// A request that was not sent.
+fn invalid(message: String) -> Failure {
+    Failure {
+        message,
+        blocked: false,
+    }
 }

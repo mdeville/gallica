@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event as TermEvent, EventStream, KeyEventKind};
 use futures::StreamExt;
 use gallica_core::engine::channel;
-use gallica_core::{Action, App, Engine, LogBuffer};
+use gallica_core::{Action, App, Engine, LogBuffer, LogLevel, lang};
+use rust_i18n::t;
 
 use crate::EXIT_USAGE;
 use crate::cli::{Cli, load_settings};
@@ -26,13 +27,15 @@ const EVENTS_AT_ONCE: usize = 1000;
 /// Runs the terminal UI and returns the exit code.
 pub async fn run(cli: &Cli, log: LogBuffer, target: Option<String>) -> u8 {
     if !std::io::stdout().is_terminal() {
-        eprintln!("the terminal UI needs a terminal; use `gallica download` for scripts");
+        crate::fail(&t!(
+            "the terminal UI needs a terminal; use `gallica download` for scripts"
+        ));
         return EXIT_USAGE;
     }
     let (settings, saved) = match load_settings(cli) {
         Ok(both) => both,
         Err(e) => {
-            eprintln!("error: {e}");
+            crate::fail(&e.to_string());
             return EXIT_USAGE;
         }
     };
@@ -40,7 +43,7 @@ pub async fn run(cli: &Cli, log: LogBuffer, target: Option<String>) -> u8 {
     let mut engine = match Engine::new(&settings, tx, tokio::runtime::Handle::current()) {
         Ok(e) => e.with_config_path(cli.config.clone()),
         Err(e) => {
-            eprintln!("error: {e}");
+            crate::fail(&e.to_string());
             return EXIT_USAGE;
         }
     };
@@ -79,8 +82,16 @@ pub async fn run(cli: &Cli, log: LogBuffer, target: Option<String>) -> u8 {
             ev = events.next() => match ev {
                 Some(Ok(TermEvent::Key(key))) if key.kind == KeyEventKind::Press => {
                     for action in input::handle_key(key, &mut ui, &app.state) {
+                        let language = matches!(action, Action::SetLanguage(_));
                         for cmd in app.update(action) {
                             engine.execute(cmd);
+                        }
+                        if language {
+                            let chosen = lang::apply(app.state.settings.language.as_deref());
+                            app.log(
+                                LogLevel::Info,
+                                t!("Language: %{name}", name = chosen.name),
+                            );
                         }
                     }
                 }
@@ -113,7 +124,7 @@ pub async fn run(cli: &Cli, log: LogBuffer, target: Option<String>) -> u8 {
     match result {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("terminal error: {e}");
+            crate::fail(&t!("terminal: %{error}", error = e));
             EXIT_USAGE
         }
     }

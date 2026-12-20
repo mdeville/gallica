@@ -57,7 +57,11 @@ let
   '';
   testOverrides = {
     gallica-core = withSdkFixtures;
-    gallica-tui = withSdkFixtures;
+    # The MCP tests reach their local server with the HTTP client of rmcp,
+    # which reads the certificates of the system: the sandbox has none.
+    gallica-tui.testPreRun = withSdkFixtures.testPreRun + ''
+      export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+    '';
   };
 
   buildCrate =

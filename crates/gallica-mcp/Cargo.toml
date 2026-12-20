@@ -1,0 +1,15 @@
+[package]
+	description = "Gallica bulk downloader: Model Context Protocol server"
+	edition.workspace = true
+	license.workspace = true
+	name = "gallica-mcp"
+	version.workspace = true
+
+[dependencies]
+	axum.workspace = true
+	gallica-core = { path = "../gallica-core" }
+	rmcp.workspace = true
+	serde.workspace = true
+	tokio = { workspace = true, features = ["signal"] }
+	tokio-util.workspace = true
+	tracing.workspace = true

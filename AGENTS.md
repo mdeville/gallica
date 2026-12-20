@@ -11,8 +11,11 @@ Tools come from the Nix dev shell. Outside it (no direnv), prefix commands with
 
 - `just check`: formatting, clippy with warnings denied, tests, shellcheck. Must pass before a commit.
 - `just fmt`: format the Rust and Nix files.
+- `just clean`: remove the cargo `target` folder and the `result` links of Nix.
 - `just test -p gallica-core pause`: arguments go to `cargo test --workspace`.
 - `just tui info <ark>`, `just gui`: run the applications. These contact the real BnF servers.
+- `just mcp`: run the MCP server on stdin and stdout, or over HTTP with `--listen` and
+  `GALLICA_MCP_TOKEN`. Its tools contact the real BnF servers.
 
 `just release` publishes a GitHub release. Never run it unless asked;
 `just release-dry-run` only builds.
@@ -32,16 +35,26 @@ Tools come from the Nix dev shell. Outside it (no direnv), prefix commands with
 ## Architecture
 
 `gallica` (SDK) ← `gallica-core` (application logic) ← `gallica-tui` (binary
-`gallica`: headless commands and terminal UI) and `gallica-gui`.
+`gallica`: headless commands and terminal UI) and `gallica-gui`. `gallica-mcp`
+is the MCP server, a library over the core that both binaries start.
 
-- Front ends depend on `gallica-core` only. They use SDK types through its
-  `gallica_core::gallica` re-export and never make SDK calls.
+- Front ends, `gallica-mcp` included, depend on `gallica-core` for Gallica.
+  They use SDK types through its `gallica_core::gallica` re-export and never
+  make SDK calls.
 - `App::update(Action)` and `App::apply(Event)` are state transitions without
   I/O that return `Command`s. `Engine` executes those and sends `Event`s back.
   I/O belongs in the engine.
 - Behaviour goes in the core, so that all front ends get it. Front ends draw
   `AppState` and emit `Action`s. A new user-facing option usually needs the
   settings, the headless flags, the TUI and the GUI.
+- Text shown to the user goes through `t!` (rust-i18n), written in English,
+  with its translation added to every `locales/*.yml` of the crate: the test
+  `the_translations_are_complete` fails otherwise. Words that are parsed back
+  (variant names, `--kind` values) and `tracing` diagnostics are not translated.
+- Tests must not change the language (`lang::set`, `lang::apply`): it is global
+  to the process and the other tests compare English text. Ask for one message
+  with `t!(.., locale = "fr")`, or use a test binary with a single test, as
+  `crates/gallica-tui/tests/language.rs` does.
 - Log through `tracing`, or `App::log` for messages meant for the user. During a run, direct
   printing corrupts the terminal UI and the progress bars.
 
@@ -63,6 +76,8 @@ Behaviour to preserve:
 - The core and TUI tests read the SDK's fixtures by relative path.
   `nix/crate2nix.nix` copies them in for `nix flake check`; update it if another
   crate needs them.
+- The tests of `gallica-mcp` over a mock Gallica are in `crates/gallica-tui/tests/mcp.rs`,
+  beside the mock they share with the headless tests.
 - The TUI is tested with ratatui's `TestBackend`. The GUI has almost no tests:
   say so when a GUI change has not been checked by eye.
 

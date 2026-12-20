@@ -6,12 +6,14 @@ use std::time::Duration;
 use gallica_core::engine::{EventReceiver, channel};
 use gallica_core::log::LogLayer;
 use gallica_core::{
-    Action, App, Command, Engine, Event, LogLevel, Phase, Resolved, TargetStatus, format,
+    Action, App, AppState, Command, Engine, Event, Failure, LogLevel, Lookup, Phase, Resolved,
+    SearchPage, SearchRequest, TargetStatus, TextMatches, TextSearchRequest, format,
 };
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
+use rust_i18n::t;
 
 use crate::cli::{Cli, load_settings};
-use crate::{EXIT_BLOCKED, EXIT_PARTIAL, EXIT_USAGE};
+use crate::{EXIT_BLOCKED, EXIT_PARTIAL, EXIT_USAGE, fail};
 
 /// What the command should do once the target is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +63,7 @@ pub async fn run(cli: &Cli, printer: &Printer, mode: Mode, target: &str) -> u8 {
     let settings = match load_settings(cli) {
         Ok((settings, _)) => settings,
         Err(e) => {
-            eprintln!("error: {e}");
+            fail(&e.to_string());
             return EXIT_USAGE;
         }
     };
@@ -69,7 +71,7 @@ pub async fn run(cli: &Cli, printer: &Printer, mode: Mode, target: &str) -> u8 {
     let engine = match Engine::new(&settings, tx, tokio::runtime::Handle::current()) {
         Ok(e) => e,
         Err(e) => {
-            eprintln!("error: {e}");
+            fail(&e.to_string());
             return EXIT_USAGE;
         }
     };
@@ -85,6 +87,161 @@ pub async fn run(cli: &Cli, printer: &Printer, mode: Mode, target: &str) -> u8 {
         interrupted: false,
     };
     driver.run(target).await
+}
+
+/// Searches the catalogue, prints one page of results and returns the exit
+/// code.
+pub async fn search(cli: &Cli, request: SearchRequest) -> u8 {
+    let answer = lookup(cli, Action::Search(request), |state| {
+        answered(&state.search.catalogue)
+    });
+    match answer.await {
+        Ok(page) => {
+            print_results(&page);
+            0
+        }
+        Err(code) => code,
+    }
+}
+
+/// Searches the text of a document, prints the matches and returns the exit
+/// code.
+pub async fn search_text(cli: &Cli, request: TextSearchRequest) -> u8 {
+    let answer = lookup(cli, Action::SearchText(request), |state| {
+        answered(&state.search.text)
+    });
+    match answer.await {
+        Ok(matches) => {
+            print_matches(&matches);
+            0
+        }
+        Err(code) => code,
+    }
+}
+
+/// The answer of a search, once it is there.
+fn answered<T: Clone>(lookup: &Lookup<T>) -> Option<Result<T, Failure>> {
+    match lookup {
+        Lookup::Idle | Lookup::Running => None,
+        Lookup::Done(answer) => Some(Ok(answer.clone())),
+        Lookup::Failed(failure) => Some(Err(failure.clone())),
+    }
+}
+
+/// Sends one action and waits for what `answer` finds in the state. The log
+/// says why there is none; the error is the exit code.
+async fn lookup<T>(
+    cli: &Cli,
+    action: Action,
+    answer: impl Fn(&AppState) -> Option<Result<T, Failure>>,
+) -> Result<T, u8> {
+    let usage = |e: String| {
+        fail(&e.to_string());
+        EXIT_USAGE
+    };
+    let (settings, _) = load_settings(cli).map_err(usage)?;
+    let (tx, mut rx) = channel();
+    let mut engine = Engine::new(&settings, tx, tokio::runtime::Handle::current())
+        .map_err(|e| usage(e.to_string()))?;
+    let mut app = App::new(settings);
+    for command in app.update(action) {
+        engine.execute(command);
+    }
+    loop {
+        match answer(&app.state) {
+            Some(Ok(answer)) => return Ok(answer),
+            Some(Err(failure)) if failure.blocked => return Err(EXIT_BLOCKED),
+            Some(Err(_)) => return Err(EXIT_USAGE),
+            None => {}
+        }
+        let event = rx.recv().await.ok_or(EXIT_USAGE)?;
+        for command in app.apply(event) {
+            engine.execute(command);
+        }
+    }
+}
+
+/// Prints a line of a card: a label, then its value in the same column
+/// whatever the language.
+fn field(label: &str, value: impl std::fmt::Display) {
+    println!("{} {value}", crate::pad(label, 11));
+}
+
+fn print_results(page: &SearchPage) {
+    let Some((first, last)) = page.range() else {
+        println!("{}", t!("No result"));
+        return;
+    };
+    println!(
+        "{}",
+        t!(
+            "%{count} results, %{first}–%{last}",
+            count = format::count(page.total.into()),
+            first = first,
+            last = last
+        )
+    );
+    for (i, hit) in page.hits.iter().enumerate() {
+        println!(
+            "{:>5}  {:<13} {:<11} {:<12} {}",
+            first + i as u32,
+            hit.ark.as_ref().map_or("?", |ark| ark.name()),
+            hit.date.as_deref().unwrap_or(""),
+            hit.typedoc.as_deref().unwrap_or(""),
+            hit.title.as_deref().unwrap_or("?"),
+        );
+    }
+    if let Some(next) = page.next {
+        println!("{}", t!("More with --start %{next}", next = next));
+    }
+}
+
+fn print_matches(matches: &TextMatches) {
+    let ark = matches.ark.as_ref().map_or("?", |ark| ark.name());
+    match matches.view {
+        Some(view) => println!(
+            "{}",
+            t!(
+                "%{count} words match \"%{query}\" on view %{view} of %{ark}",
+                count = matches.count,
+                query = matches.query,
+                view = view,
+                ark = ark
+            )
+        ),
+        None => println!(
+            "{}",
+            t!(
+                "%{count} pages match \"%{query}\" in %{ark}",
+                count = matches.count,
+                query = matches.query,
+                ark = ark
+            )
+        ),
+    }
+    for found in &matches.matches {
+        if let Some(view) = found.page
+            && !found.excerpt.is_empty()
+        {
+            println!("{:>7}  {}", format!("f{view}"), found.excerpt);
+        }
+        if let (Some(width), Some(height)) = (found.page_width, found.page_height) {
+            println!(
+                "  {}",
+                t!(
+                    "image of %{width}×%{height} px",
+                    width = width,
+                    height = height
+                )
+            );
+        }
+        for word in &found.words {
+            println!(
+                "  x {:<6} y {:<6} {}×{}",
+                word.x, word.y, word.width, word.height
+            );
+        }
+    }
 }
 
 struct Driver {
@@ -149,16 +306,15 @@ impl Driver {
 
         // Download.
         if !self.app.state.settings.has_contact() {
-            eprintln!(
-                "error: a contact address is required; pass --contact or set it in the settings file"
-            );
+            fail(&t!(
+                "a contact address is required; pass --contact or set it in the settings file"
+            ));
             return EXIT_USAGE;
         }
         if self.app.state.settings.variant.is_full_resolution() && !self.yes {
-            eprintln!(
-                "error: the largest images are limited to 15 MB per minute by the BnF, about 10 pages; \
-                 re-run with --yes to confirm the estimate above"
-            );
+            fail(&t!(
+                "the largest images are limited to 15 MB per minute by the BnF, about 10 pages; re-run with --yes to confirm the estimate above"
+            ));
             return EXIT_USAGE;
         }
         self.start_bars();
@@ -180,7 +336,7 @@ impl Driver {
                     }
                     self.interrupted = true;
                     ctrl_c = Box::pin(tokio::signal::ctrl_c());
-                    self.app.log(LogLevel::Warn, "Interrupted (Ctrl-C again to abort at once)");
+                    self.app.log(LogLevel::Warn, t!("Interrupted (Ctrl-C again to abort at once)"));
                     self.act(Action::Cancel);
                 }
             }
@@ -233,18 +389,22 @@ impl Driver {
                 years,
                 total_issues,
             } => {
-                println!("Periodical  {}", ark.gallica_url());
-                println!("Title       {}", title.as_deref().unwrap_or("?"));
-                println!(
-                    "Years       {} ({} years with issues online)",
-                    match (years.first(), years.last()) {
-                        (Some(a), Some(b)) => format!("{a}–{b}"),
-                        _ => "none".into(),
-                    },
-                    years.len()
+                field(&t!("Periodical"), ark.gallica_url());
+                field(&t!("Title"), title.as_deref().unwrap_or("?"));
+                let span = match (years.first(), years.last()) {
+                    (Some(a), Some(b)) => format!("{a}–{b}"),
+                    _ => t!("none").into_owned(),
+                };
+                field(
+                    &t!("Years"),
+                    t!(
+                        "%{span} (%{count} years with issues online)",
+                        span = span,
+                        count = years.len()
+                    ),
                 );
                 if let Some(n) = total_issues {
-                    println!("Issues      {}", format::count(*n as u64));
+                    field(&t!("Issues"), format::count(*n as u64));
                 }
             }
             Resolved::Document {
@@ -255,13 +415,13 @@ impl Driver {
                 views,
                 rights,
             } => {
-                println!("Document    {}", ark.gallica_url());
-                println!("Title       {}", title.as_deref().unwrap_or("?"));
-                println!("Date        {}", date.as_deref().unwrap_or("?"));
-                println!("Type        {}", typedoc.as_deref().unwrap_or("?"));
-                println!("Views       {views}");
+                field(&t!("Document"), ark.gallica_url());
+                field(&t!("Title"), title.as_deref().unwrap_or("?"));
+                field(&t!("Date"), date.as_deref().unwrap_or("?"));
+                field(&t!("Type"), typedoc.as_deref().unwrap_or("?"));
+                field(&t!("Views"), views);
                 if !rights.is_empty() {
-                    println!("Rights      {}", rights.join(" / "));
+                    field(&t!("Rights"), rights.join(" / "));
                 }
             }
         }
@@ -273,31 +433,57 @@ impl Driver {
         };
         let settings = &self.app.state.settings;
         let est = &plan.estimate;
+        let views = format::count(est.views);
+        let plan_line = if est.views_known {
+            t!(
+                "Plan: %{items} items, %{views} views as %{variant} (%{description})",
+                items = est.items,
+                views = views,
+                variant = settings.variant,
+                description = settings.variant.description()
+            )
+        } else {
+            t!(
+                "Plan: %{items} items, about %{views} views as %{variant} (%{description})",
+                items = est.items,
+                views = views,
+                variant = settings.variant,
+                description = settings.variant.description()
+            )
+        };
+        println!("{plan_line}");
+        let metadata = format::count(est.metadata_requests);
+        let images = format::count(est.image_requests);
+        let size = format::bytes(est.bytes_guess);
+        let mut cost = if est.text_requests > 0 {
+            t!(
+                "%{metadata} metadata + %{images} image + %{texts} text requests, about %{size}",
+                metadata = metadata,
+                images = images,
+                texts = est.text_requests,
+                size = size
+            )
+        } else {
+            t!(
+                "%{metadata} metadata + %{images} image requests, about %{size}",
+                metadata = metadata,
+                images = images,
+                size = size
+            )
+        }
+        .into_owned();
+        if let Some(d) = est.minimum.filter(|d| *d > Duration::ZERO) {
+            cost.push_str(", ");
+            cost.push_str(&t!(
+                "at least %{time} under the BnF quotas",
+                time = format::duration(d)
+            ));
+        }
+        println!("      {cost}");
         println!(
-            "Plan: {} items, {}{} views as {} ({})",
-            est.items,
-            if est.views_known { "" } else { "about " },
-            format::count(est.views),
-            settings.variant,
-            settings.variant.description()
+            "      {}",
+            t!("into %{folder}", folder = settings.output_dir.display())
         );
-        println!(
-            "      {} metadata + {} image{} requests, about {}{}",
-            format::count(est.metadata_requests),
-            format::count(est.image_requests),
-            if est.text_requests > 0 {
-                format!(" + {} text", est.text_requests)
-            } else {
-                String::new()
-            },
-            format::bytes(est.bytes_guess),
-            match est.minimum {
-                Some(d) if d > Duration::ZERO =>
-                    format!(", at least {} under the BnF quotas", format::duration(d)),
-                _ => String::new(),
-            }
-        );
-        println!("      into {}", settings.output_dir.display());
         if self.mode == Mode::Plan {
             const MAX: usize = 60;
             for item in plan.items.iter().take(MAX) {
@@ -312,7 +498,10 @@ impl Driver {
                 );
             }
             if plan.items.len() > MAX {
-                println!("  ... {} more", plan.items.len() - MAX);
+                println!(
+                    "  {}",
+                    t!("... %{count} more", count = plan.items.len() - MAX)
+                );
             }
         }
     }
@@ -326,18 +515,21 @@ impl Driver {
             self.app.state.run.progress.views_total.unwrap_or(0),
         ));
         overall.set_style(
-            ProgressStyle::with_template("{prefix:>8} [{bar:30}] {pos}/{len} views {msg}")
-                .expect("valid template")
-                .progress_chars("=> "),
+            ProgressStyle::with_template(&format!(
+                "{{prefix:>8}} [{{bar:30}}] {} {{msg}}",
+                t!("%{count} views", count = "{pos}/{len}")
+            ))
+            .expect("valid template")
+            .progress_chars("=> "),
         );
-        overall.set_prefix("total");
+        overall.set_prefix(t!("total"));
         let item = multi.add(ProgressBar::new(0));
         item.set_style(
             ProgressStyle::with_template("{prefix:>8} [{bar:30}] {pos}/{len} {msg}")
                 .expect("valid template")
                 .progress_chars("=> "),
         );
-        item.set_prefix("item");
+        item.set_prefix(t!("item"));
         overall.enable_steady_tick(Duration::from_millis(250));
         self.printer.set_bars(Some(multi.clone()));
         self.progress = Some(Bars {
@@ -354,9 +546,11 @@ impl Driver {
         bars.overall.set_length(p.views_total.unwrap_or(0));
         bars.overall.set_position(p.views_done);
         bars.overall.set_message(format!(
-            "{}/{} items, {}, {}",
-            p.items_done,
-            p.items_total,
+            "{}, {}, {}",
+            t!(
+                "%{count} items",
+                count = format!("{}/{}", p.items_done, p.items_total)
+            ),
             format::bytes(p.bytes),
             p.pace().join(", ")
         ));
@@ -390,7 +584,7 @@ impl Driver {
         }
         let run = &self.app.state.run;
         let outcome = if self.interrupted {
-            "Cancelled"
+            t!("Cancelled")
         } else {
             run.phase.label()
         };

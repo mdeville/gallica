@@ -3,7 +3,8 @@
 use std::sync::mpsc;
 
 use gallica_core::engine::EventReceiver;
-use gallica_core::{Action, App, Confirm, Engine, Event, LogBuffer, LogLevel};
+use gallica_core::{Action, App, Confirm, Engine, Event, LogBuffer, LogLevel, lang};
+use rust_i18n::t;
 
 use crate::panels;
 use crate::state::GuiState;
@@ -58,12 +59,29 @@ impl GuiApp {
             handle,
         };
         app.gui.buffers.sync_from(&app.core.state);
+        app.load_font(&cc.egui_ctx, lang::current());
         if let Some(t) = target {
             app.dispatch(Action::SetInput(t));
             app.dispatch(Action::Resolve);
             app.gui.buffers.target = app.core.state.target.input.clone();
         }
         app
+    }
+
+    /// Changes the language of the application; `None` is the one of the
+    /// system.
+    pub fn set_language(&mut self, code: Option<String>) {
+        self.dispatch(Action::SetLanguage(code));
+        let language = lang::apply(self.core.state.settings.language.as_deref());
+        self.gui.language = Some(language);
+    }
+
+    /// Takes from the system the font `language` is written with, if it
+    /// needs one.
+    pub fn load_font(&mut self, ctx: &egui::Context, language: lang::Language) {
+        if let Err(message) = self.gui.fonts.load(ctx, language) {
+            self.core.log(LogLevel::Warn, message);
+        }
     }
 
     /// Applies an action and executes the resulting commands.
@@ -89,6 +107,10 @@ impl GuiApp {
         if resync {
             self.gui.buffers.sync_from(&self.core.state);
         }
+        // The server may stop by itself.
+        if self.gui.mcp.as_ref().is_some_and(|mcp| mcp.is_finished()) {
+            self.gui.mcp = None;
+        }
         if let Some(rx) = &self.gui.folder_picker {
             match rx.try_recv() {
                 Ok(Some(path)) => {
@@ -112,6 +134,40 @@ impl GuiApp {
         }
     }
 
+    /// Starts the MCP server on the address of the settings, for assistants
+    /// on this machine. It works beside the application, on the same client,
+    /// so that both count against the same quotas; the settings of now are
+    /// the defaults of its tools.
+    pub fn start_mcp(&mut self) {
+        if self.gui.mcp.is_some() {
+            return;
+        }
+        let settings = self.core.state.settings.clone();
+        let addr = settings.mcp_listen();
+        let server = gallica_mcp::Server::beside(
+            settings,
+            self.engine.client().clone(),
+            self.handle.clone(),
+        );
+        let started = gallica_mcp::http::token(None).and_then(|token| {
+            self.handle
+                .block_on(gallica_mcp::http::start(server, addr, token, vec![]))
+        });
+        match started {
+            Ok(running) => self.gui.mcp = Some(running),
+            Err(e) => self.core.log(
+                LogLevel::Error,
+                t!("The MCP server did not start: %{error}", error = e),
+            ),
+        }
+    }
+
+    /// Stops the MCP server.
+    pub fn stop_mcp(&mut self) {
+        // Dropping it stops it.
+        self.gui.mcp = None;
+    }
+
     /// Asks before quitting if a run is active, else quits.
     pub fn request_quit(&mut self) {
         if self.core.state.run.phase.is_active() {
@@ -127,6 +183,12 @@ impl eframe::App for GuiApp {
     /// and also while the window is hidden.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pump_events();
+        if let Some(language) = self.gui.language.take() {
+            self.load_font(ctx, language);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(
+                t!("Gallica downloader").into_owned(),
+            ));
+        }
 
         if ctx.input(|i| i.viewport().close_requested()) && !self.core.state.quit {
             if self.core.state.run.phase.is_active()
@@ -154,6 +216,7 @@ impl eframe::App for GuiApp {
         panels::bottom_panel(self, ui);
         panels::queue_panel(self, ui);
         panels::dialogs(self, &ctx);
+        panels::search_window(self, &ctx);
 
         if self.core.state.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

@@ -3,9 +3,11 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use gallica_core::{Action, AppState, Confirm, Phase, VariantSpec, format};
+use gallica_core::{Action, AppState, Confirm, DocumentKind, Phase, VariantSpec, format, lang};
 
-use super::state::{Edit, Field, Focus, SettingsRow, UiState};
+use rust_i18n::t;
+
+use super::state::{Edit, Field, Focus, SearchRow, SettingsRow, UiState};
 
 /// Translates a key press into actions, updating the UI state.
 pub fn handle_key(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action> {
@@ -15,6 +17,9 @@ pub fn handle_key(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action
     }
     if let Some(confirm) = ui.confirm {
         return handle_confirm(key, confirm, ui);
+    }
+    if ui.search.open {
+        return handle_search(key, ui, app);
     }
     if ui.edit.is_some() {
         return handle_edit(key, ui);
@@ -51,6 +56,19 @@ pub fn handle_key(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action
             return vec![];
         }
         KeyCode::Char('r') => return vec![Action::RetryFailed],
+        KeyCode::Char('L') => {
+            // The next language, in the order of the list.
+            let languages = lang::LANGUAGES;
+            let current = lang::current();
+            let at = languages.iter().position(|l| *l == current).unwrap_or(0);
+            let next = languages[(at + 1) % languages.len()];
+            return vec![Action::SetLanguage(Some(next.code.to_string()))];
+        }
+        KeyCode::Char('/') => {
+            ui.search.open = true;
+            ui.search.error = None;
+            return vec![];
+        }
         _ => {}
     }
 
@@ -233,6 +251,8 @@ fn commit_edit(edit: Edit, ui: &mut UiState) -> Vec<Action> {
             vec![Action::SetOutputDir(PathBuf::from(expand_home(&text)))]
         }
         Field::Contact => vec![Action::SetContact(text)],
+        // The search window reads its lines itself.
+        Field::Search => vec![],
         Field::Width => match text.parse::<u32>() {
             Ok(w) if w > 0 => vec![Action::SetVariant(VariantSpec::Width(w))],
             _ => {
@@ -241,6 +261,141 @@ fn commit_edit(edit: Edit, ui: &mut UiState) -> Vec<Action> {
             }
         },
     }
+}
+
+/// Keys of the search window: the form, then the results.
+fn handle_search(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let hits = app
+        .search
+        .catalogue
+        .done()
+        .map_or(0, |page| page.hits.len());
+    let search = &mut ui.search;
+    match key.code {
+        KeyCode::Esc => {
+            search.open = false;
+            return vec![];
+        }
+        KeyCode::Char('c') if ctrl => {
+            search.open = false;
+            return vec![];
+        }
+        KeyCode::Tab | KeyCode::BackTab => {
+            search.in_results = !search.in_results && hits > 0;
+            return vec![];
+        }
+        _ => {}
+    }
+    if search.in_results && hits > 0 {
+        let current = search.table.selected().unwrap_or(0).min(hits - 1);
+        let turn = |search: &mut super::state::SearchUi, page: Option<_>| match page {
+            Some(request) => {
+                search.table.select(Some(0));
+                vec![Action::Search(request)]
+            }
+            None => vec![],
+        };
+        return match key.code {
+            KeyCode::Up | KeyCode::Char('k') if current == 0 => {
+                search.in_results = false;
+                vec![]
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                search.table.select(Some(current - 1));
+                vec![]
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                search.table.select(Some((current + 1).min(hits - 1)));
+                vec![]
+            }
+            KeyCode::Home => {
+                search.table.select(Some(0));
+                vec![]
+            }
+            KeyCode::End => {
+                search.table.select(Some(hits - 1));
+                vec![]
+            }
+            KeyCode::Char('/') => {
+                search.in_results = false;
+                vec![]
+            }
+            KeyCode::Right | KeyCode::PageDown | KeyCode::Char('n') => {
+                turn(search, app.search.next_page())
+            }
+            KeyCode::Left | KeyCode::PageUp | KeyCode::Char('p') => {
+                turn(search, app.search.previous_page())
+            }
+            KeyCode::Enter => {
+                let hit = app
+                    .search
+                    .catalogue
+                    .done()
+                    .and_then(|p| p.hits.get(current));
+                match hit.and_then(|hit| hit.target()) {
+                    Some(_) if app.run.phase.is_active() => {
+                        search.error = Some(
+                            t!("A run is in progress: cancel it to take another target")
+                                .into_owned(),
+                        );
+                        vec![]
+                    }
+                    Some(target) => {
+                        search.open = false;
+                        search.error = None;
+                        vec![Action::SetInput(target), Action::Resolve]
+                    }
+                    None => {
+                        search.error = Some(t!("This result has no ARK to download").into_owned());
+                        vec![]
+                    }
+                }
+            }
+            _ => vec![],
+        };
+    }
+
+    search.in_results = false;
+    let rows = SearchRow::ALL.len();
+    match key.code {
+        KeyCode::Up => search.row = search.row.saturating_sub(1),
+        KeyCode::Down if search.row + 1 == rows && hits > 0 => search.in_results = true,
+        KeyCode::Down => search.row = (search.row + 1).min(rows - 1),
+        KeyCode::Enter => {
+            return match search.form().request() {
+                Ok(request) => {
+                    search.error = None;
+                    search.in_results = false;
+                    search.table.select(Some(0));
+                    vec![Action::Search(request)]
+                }
+                Err(message) => {
+                    search.error = Some(message);
+                    vec![]
+                }
+            };
+        }
+        KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if search.row() == SearchRow::Kind => {
+            search.kind = DocumentKind::cycle(search.kind, key.code != KeyCode::Left);
+        }
+        code => {
+            if let Some(edit) = search.edit_mut() {
+                match code {
+                    KeyCode::Backspace => edit.backspace(),
+                    KeyCode::Delete => edit.delete(),
+                    KeyCode::Left => edit.left(),
+                    KeyCode::Right => edit.right(),
+                    KeyCode::Home => edit.home(),
+                    KeyCode::End => edit.end(),
+                    KeyCode::Char('u') if ctrl => edit.clear(),
+                    KeyCode::Char(c) if !ctrl => edit.insert(c),
+                    _ => {}
+                }
+            }
+        }
+    }
+    vec![]
 }
 
 fn handle_settings_key(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action> {
@@ -332,8 +487,8 @@ fn directories_home() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gallica_core::gallica::QuotaClass;
-    use gallica_core::{Estimate, Plan, Settings};
+    use gallica_core::gallica::{Ark, QuotaClass};
+    use gallica_core::{Estimate, Lookup, Plan, SearchHit, SearchPage, SearchRequest, Settings};
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -452,5 +607,135 @@ mod tests {
             handle_key(key(KeyCode::Char('p')), &mut ui, &app),
             vec![Action::Pause]
         );
+    }
+    fn found() -> AppState {
+        let hits = ["cb34447474s", "cb34355551z", "cb32775175p"]
+            .iter()
+            .map(|ark| SearchHit {
+                ark: Some(Ark::new(*ark).unwrap()),
+                ..SearchHit::default()
+            })
+            .collect();
+        let mut app = AppState::default();
+        app.search.request = Some(SearchRequest::text("figaro").from(21));
+        app.search.catalogue = Lookup::Done(SearchPage {
+            total: 557,
+            start: 21,
+            next: Some(41),
+            hits,
+            ..SearchPage::default()
+        });
+        app
+    }
+
+    fn type_text(text: &str, ui: &mut UiState, app: &AppState) {
+        for c in text.chars() {
+            assert!(handle_key(key(KeyCode::Char(c)), ui, app).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_search_window_searches() {
+        let mut ui = UiState::default();
+        let app = AppState::default();
+        assert!(handle_key(key(KeyCode::Char('/')), &mut ui, &app).is_empty());
+        assert!(ui.search.open);
+
+        // Letters are typed, even the ones that are keys elsewhere.
+        type_text("le quai", &mut ui, &app);
+        assert_eq!(ui.search.text.text, "le quai");
+        handle_key(key(KeyCode::Down), &mut ui, &app);
+        type_text("figaro", &mut ui, &app);
+        for _ in 0..2 {
+            handle_key(key(KeyCode::Down), &mut ui, &app);
+        }
+        handle_key(key(KeyCode::Right), &mut ui, &app);
+        handle_key(key(KeyCode::Right), &mut ui, &app);
+        assert_eq!(ui.search.kind, Some(DocumentKind::Periodical));
+        handle_key(key(KeyCode::Down), &mut ui, &app);
+        // Without results, the last line is the last stop.
+        handle_key(key(KeyCode::Down), &mut ui, &app);
+        assert!(!ui.search.in_results);
+
+        // Years that do not read are told, not sent.
+        type_text("long ago", &mut ui, &app);
+        assert!(handle_key(key(KeyCode::Enter), &mut ui, &app).is_empty());
+        assert!(ui.search.error.is_some());
+        handle_key(
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            &mut ui,
+            &app,
+        );
+        type_text("1830-1840", &mut ui, &app);
+        let actions = handle_key(key(KeyCode::Enter), &mut ui, &app);
+        let expected = SearchRequest {
+            text: "le quai".into(),
+            title: "figaro".into(),
+            kind: Some(DocumentKind::Periodical),
+            years: Some((1830, 1840)),
+            ..SearchRequest::default()
+        };
+        assert_eq!(actions, vec![Action::Search(expected)]);
+        assert_eq!(ui.search.error, None);
+
+        // An empty form is not a search.
+        let mut ui = UiState::default();
+        handle_key(key(KeyCode::Char('/')), &mut ui, &app);
+        assert!(handle_key(key(KeyCode::Enter), &mut ui, &app).is_empty());
+        assert!(ui.search.error.is_some());
+        // Esc closes, and the form is kept.
+        type_text("x", &mut ui, &app);
+        handle_key(key(KeyCode::Esc), &mut ui, &app);
+        assert!(!ui.search.open);
+        assert_eq!(ui.search.text.text, "x");
+    }
+
+    #[test]
+    fn a_result_becomes_the_target() {
+        let mut ui = UiState::default();
+        let mut app = found();
+        handle_key(key(KeyCode::Char('/')), &mut ui, &app);
+        handle_key(key(KeyCode::Tab), &mut ui, &app);
+        assert!(ui.search.in_results);
+        handle_key(key(KeyCode::Down), &mut ui, &app);
+        handle_key(key(KeyCode::Down), &mut ui, &app);
+        handle_key(key(KeyCode::Down), &mut ui, &app);
+        assert_eq!(ui.search.table.selected(), Some(2));
+        handle_key(key(KeyCode::Up), &mut ui, &app);
+
+        // The pages on both sides.
+        let request = SearchRequest::text("figaro");
+        assert_eq!(
+            handle_key(key(KeyCode::Right), &mut ui, &app),
+            vec![Action::Search(request.clone().from(41))]
+        );
+        assert_eq!(ui.search.table.selected(), Some(0));
+        assert_eq!(
+            handle_key(key(KeyCode::Char('p')), &mut ui, &app),
+            vec![Action::Search(request.from(1))]
+        );
+
+        // Not during a run.
+        handle_key(key(KeyCode::Down), &mut ui, &app);
+        app.run.phase = Phase::Running;
+        assert!(handle_key(key(KeyCode::Enter), &mut ui, &app).is_empty());
+        assert!(ui.search.open && ui.search.error.is_some());
+        app.run.phase = Phase::Ready;
+        let actions = handle_key(key(KeyCode::Enter), &mut ui, &app);
+        assert_eq!(
+            actions,
+            vec![
+                Action::SetInput("https://gallica.bnf.fr/ark:/12148/cb34355551z".into()),
+                Action::Resolve
+            ]
+        );
+        assert!(!ui.search.open);
+
+        // Up from the first result goes back to the form.
+        handle_key(key(KeyCode::Char('/')), &mut ui, &app);
+        ui.search.in_results = true;
+        ui.search.table.select(Some(0));
+        handle_key(key(KeyCode::Up), &mut ui, &app);
+        assert!(!ui.search.in_results);
     }
 }

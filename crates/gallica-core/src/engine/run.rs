@@ -1,5 +1,6 @@
 //! Downloading the items of a plan.
 
+use rust_i18n::t;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
-use super::{BLOCKED, EventSender, is_blocked, retry_later};
+use super::{EventSender, blocked, is_blocked, retry_later};
 use crate::files::is_fatal;
 use crate::job::{self, DoneMarker, ItemMetadata, JobFile, PeriodicalFile};
 use crate::layout;
@@ -59,7 +60,7 @@ impl From<SdkError> for ItemError {
 
 impl From<std::io::Error> for ItemError {
     fn from(e: std::io::Error) -> Self {
-        let message = format!("file error: {e}");
+        let message = t!("file error: %{error}", error = e).into_owned();
         if is_fatal(&e) {
             ItemError::Fatal(message)
         } else {
@@ -98,7 +99,7 @@ impl Run {
         };
         self.log(
             LogLevel::Info,
-            format!("Writing to {}", target_dir.display()),
+            t!("Writing to %{folder}", folder = target_dir.display()).into_owned(),
         );
 
         let only: Option<HashSet<ItemId>> = only.map(|ids| ids.into_iter().collect());
@@ -147,7 +148,7 @@ impl Run {
             let (result, stop) = match result {
                 None => {
                     cancelled = true;
-                    (Err("cancelled".into()), Some(None))
+                    (Err(t!("cancelled").into_owned()), Some(None))
                 }
                 Some(Ok(outcome)) => (Ok(outcome), None),
                 Some(Err(ItemError::Failed(message))) => (Err(message), None),
@@ -155,8 +156,8 @@ impl Run {
                     (Err(message.clone()), Some(Some(Event::RunFailed(message))))
                 }
                 Some(Err(ItemError::Blocked)) => (
-                    Err("blocked by Gallica".into()),
-                    Some(Some(Event::Blocked(BLOCKED.into()))),
+                    Err(t!("blocked by Gallica").into_owned()),
+                    Some(Some(Event::Blocked(blocked()))),
                 ),
             };
             if result.is_err() && !cancelled {
@@ -294,7 +295,9 @@ impl Run {
         let images_dir = if present.is_some() { &staging } else { dir };
         let failures = self.fetch_images(item, images_dir, views).await?;
         if failures > 0 {
-            return Err(ItemError::Failed(format!("{failures} views failed")));
+            return Err(ItemError::Failed(
+                t!("%{count} views failed", count = failures).into_owned(),
+            ));
         }
         if present.is_some() {
             replace_images(&staging, dir)?;
@@ -378,7 +381,12 @@ impl Run {
                 ItemError::Failed(e) => {
                     self.log(
                         LogLevel::Warn,
-                        format!("{}: text not saved: {e}", item.ark.name()),
+                        t!(
+                            "%{ark}: text not saved: %{error}",
+                            ark = item.ark.name(),
+                            error = e
+                        )
+                        .into_owned(),
                     );
                     Ok(false)
                 }

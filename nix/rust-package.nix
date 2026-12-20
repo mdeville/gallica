@@ -32,7 +32,16 @@ let
         inherit (crate) version meta;
         src = lib.cleanSource src;
         cargoLock.lockFile = src + "/Cargo.lock";
-        nativeBuildInputs = [ pkgs.buildPackages.pkg-config ];
+        # aws-lc-sys (TLS) compiles its C and assembly with cmake and nasm.
+        # nixpkgs would have it link a system AWS-LC, which it does not build
+        # for Windows.
+        nativeBuildInputs = [
+          pkgs.buildPackages.pkg-config
+          pkgs.buildPackages.cmake
+          pkgs.buildPackages.nasm
+        ];
+        dontUseCmakeConfigure = true;
+        preBuild = "unset AWS_LC_SYS_USE_SYSTEM";
         cargoBuildFlags = cargoFlags;
         cargoTestFlags = cargoFlags;
         # Integration tests spin up a local mock server; fine in the sandbox.

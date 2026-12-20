@@ -9,6 +9,7 @@ use gallica::QuotaClass;
 
 use crate::job::JobFile;
 use crate::log::LogLevel;
+use crate::search::{SearchPage, SearchRequest, TextMatches, TextSearchRequest};
 use crate::settings::{Settings, VariantSpec};
 use crate::state::{ItemId, Plan, Resolved};
 
@@ -46,6 +47,9 @@ pub enum Action {
     SetSaveText(bool),
     /// Contact address for the User-Agent.
     SetContact(String),
+    /// Language of the messages, by its code; `None` is the one of the
+    /// system. The front end then applies it, see [`crate::lang::apply`].
+    SetLanguage(Option<String>),
     /// Build (or rebuild) the plan.
     BuildPlan,
     /// Start the run.
@@ -60,6 +64,10 @@ pub enum Action {
     RetryFailed,
     /// Load a previous job file.
     OpenJob(PathBuf),
+    /// Search the catalogue. Allowed at any time, a run included.
+    Search(SearchRequest),
+    /// Search the text of one document. Allowed at any time as well.
+    SearchText(TextSearchRequest),
     /// Leave the application.
     Quit,
 }
@@ -145,6 +153,20 @@ pub enum Event {
         /// The job.
         result: Result<Box<JobFile>, String>,
     },
+    /// A catalogue search was answered, or not.
+    Searched {
+        /// The request answered, numbered apart from the others.
+        request: RequestId,
+        /// One page of results.
+        result: Result<SearchPage, Failure>,
+    },
+    /// A search in the text of a document was answered, or not.
+    TextSearched {
+        /// The request answered, numbered apart from the others.
+        request: RequestId,
+        /// The matches.
+        result: Result<TextMatches, Failure>,
+    },
 }
 
 /// How an item ended.
@@ -201,6 +223,20 @@ pub enum Command {
         request: RequestId,
         /// The job file.
         path: PathBuf,
+    },
+    /// Search the catalogue.
+    Search {
+        /// Comes back with the answer.
+        request: RequestId,
+        /// What to search.
+        search: SearchRequest,
+    },
+    /// Search the text of one document.
+    SearchText {
+        /// Comes back with the answer.
+        request: RequestId,
+        /// What to search, and where.
+        search: TextSearchRequest,
     },
     /// Identify as this `User-Agent` from now on.
     SetUserAgent(String),

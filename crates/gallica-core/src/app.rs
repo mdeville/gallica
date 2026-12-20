@@ -4,9 +4,12 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rust_i18n::t;
+
 use crate::log::{self, LogLevel};
-use crate::messages::{Action, Command, Event, ItemOutcome, RequestId};
+use crate::messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
 use crate::plan;
+use crate::search::Lookup;
 use crate::settings::Settings;
 use crate::state::{
     AppState, ItemId, ItemState, ItemStatus, Phase, Plan, Progress, Run, TargetStatus,
@@ -22,6 +25,11 @@ pub struct App {
     saved: Settings,
     /// The latest request to the engine.
     request: RequestId,
+    /// The latest catalogue search, which does not make the request above
+    /// out of date.
+    search_request: RequestId,
+    /// The latest search in a text, likewise.
+    text_request: RequestId,
 }
 
 impl App {
@@ -40,6 +48,8 @@ impl App {
             },
             saved,
             request: 0,
+            search_request: 0,
+            text_request: 0,
         }
     }
 
@@ -64,13 +74,13 @@ impl App {
             Action::Resolve => {
                 let input = s.target.input.trim().to_string();
                 if input.is_empty() {
-                    self.log(LogLevel::Warn, "Enter a Gallica URL or ARK first");
+                    self.log(LogLevel::Warn, t!("Enter a Gallica URL or ARK first"));
                     return vec![];
                 }
                 if s.run.phase.is_active() {
                     self.log(
                         LogLevel::Warn,
-                        "A run is in progress; cancel it before resolving another target",
+                        t!("A run is in progress; cancel it before resolving another target"),
                     );
                     return vec![];
                 }
@@ -95,12 +105,23 @@ impl App {
             Action::SetOutputDir(dir) => self.change_settings(|st| st.output_dir = dir.clone()),
             Action::SetOverwrite(b) => self.change_settings(|st| st.overwrite = b),
             Action::SetSaveText(b) => self.change_settings(|st| st.save_text = b),
+            Action::SetLanguage(code) => {
+                // Not a setting of the run: it may change during one.
+                let code = code
+                    .and_then(|code| crate::lang::find(&code))
+                    .map(|language| language.code.to_string());
+                s.settings.language = code.clone();
+                self.saved.language = code;
+                vec![Command::SaveSettings(self.saved.clone())]
+            }
             Action::SetContact(c) => {
                 let c = c.trim().to_string();
                 if !Settings::is_valid_contact(&c) {
                     self.log(
                         LogLevel::Error,
-                        "The contact address can only hold unaccented letters, digits and signs",
+                        t!(
+                            "The contact address can only hold unaccented letters, digits and signs"
+                        ),
                     );
                     return vec![];
                 }
@@ -125,7 +146,7 @@ impl App {
                     .map(|(i, _)| i)
                     .collect();
                 if failed.is_empty() {
-                    self.log(LogLevel::Info, "No failed item to retry");
+                    self.log(LogLevel::Info, t!("No failed item to retry"));
                     return vec![];
                 }
                 self.start(Some(failed))
@@ -133,7 +154,7 @@ impl App {
             Action::Pause => {
                 if s.run.phase == Phase::Running {
                     s.run.phase = Phase::Paused;
-                    self.log(LogLevel::Info, "Paused");
+                    self.log(LogLevel::Info, t!("Paused"));
                     vec![Command::Pause]
                 } else {
                     vec![]
@@ -142,7 +163,7 @@ impl App {
             Action::Resume => {
                 if s.run.phase == Phase::Paused {
                     s.run.phase = Phase::Running;
-                    self.log(LogLevel::Info, "Resumed");
+                    self.log(LogLevel::Info, t!("Resumed"));
                     vec![Command::Resume]
                 } else {
                     vec![]
@@ -151,7 +172,7 @@ impl App {
             Action::Cancel => {
                 if s.run.phase.is_active() {
                     s.run.cancel_requested = true;
-                    self.log(LogLevel::Warn, "Cancelling...");
+                    self.log(LogLevel::Warn, t!("Cancelling..."));
                     vec![Command::Cancel]
                 } else {
                     vec![]
@@ -161,7 +182,7 @@ impl App {
                 if s.run.phase.is_active() {
                     self.log(
                         LogLevel::Warn,
-                        "A run is in progress; cancel it before opening a job",
+                        t!("A run is in progress; cancel it before opening a job"),
                     );
                     return vec![];
                 }
@@ -174,6 +195,42 @@ impl App {
                 }
                 let request = self.next_request();
                 vec![Command::OpenJob { request, path }]
+            }
+            Action::Search(search) => {
+                self.search_request += 1;
+                s.search.request = Some(search.clone());
+                if let Err(message) = search.cql() {
+                    return self.search_failed(message);
+                }
+                s.search.catalogue = Lookup::Running;
+                vec![Command::Search {
+                    request: self.search_request,
+                    search,
+                }]
+            }
+            Action::SearchText(search) => {
+                self.text_request += 1;
+                s.search.text_request = Some(search.clone());
+                let missing = if search.target.trim().is_empty() {
+                    Some(t!("Give the document to search: a Gallica URL or an ARK"))
+                } else if search.query.trim().is_empty() {
+                    Some(t!("Give the words to search in the document"))
+                } else {
+                    None
+                };
+                if let Some(message) = missing {
+                    s.search.text = Lookup::Failed(Failure {
+                        message: message.to_string(),
+                        blocked: false,
+                    });
+                    self.log(LogLevel::Warn, message);
+                    return vec![];
+                }
+                s.search.text = Lookup::Running;
+                vec![Command::SearchText {
+                    request: self.text_request,
+                    search,
+                }]
             }
             Action::Quit => {
                 s.quit = true;
@@ -202,7 +259,10 @@ impl App {
                 result: Ok(resolved),
                 ..
             } => {
-                self.log(LogLevel::Info, format!("Resolved: {}", resolved.summary()));
+                self.log(
+                    LogLevel::Info,
+                    t!("Resolved: %{what}", what = resolved.summary()),
+                );
                 let s = &mut self.state;
                 s.target.resolved = Some(resolved);
                 s.target.status = TargetStatus::Resolved;
@@ -215,7 +275,7 @@ impl App {
                 self.state.run.phase = Phase::Idle;
                 self.log(
                     LogLevel::Error,
-                    format!("Could not resolve the target: {e}"),
+                    t!("Could not resolve the target: %{error}", error = e),
                 );
                 vec![]
             }
@@ -230,7 +290,7 @@ impl App {
                 self.state.run.phase = Phase::Idle;
                 self.log(
                     LogLevel::Error,
-                    format!("Could not build the plan: {}", e.message),
+                    t!("Could not build the plan: %{error}", error = e.message),
                 );
                 vec![]
             }
@@ -305,7 +365,11 @@ impl App {
                 if wait >= Duration::from_secs(5) {
                     self.log(
                         LogLevel::Info,
-                        format!("Quota {class:?}: waiting {}", crate::format::duration(wait)),
+                        t!(
+                            "Quota %{class}: waiting %{wait}",
+                            class = format!("{class:?}"),
+                            wait = crate::format::duration(wait)
+                        ),
                     );
                 }
                 vec![]
@@ -334,9 +398,9 @@ impl App {
                 }
                 s.run.cancel_requested = false;
                 let outcome = match (aborted, cancelled) {
-                    (true, _) => "Stopped",
-                    (false, true) => "Cancelled",
-                    (false, false) => "Finished",
+                    (true, _) => t!("Stopped"),
+                    (false, true) => t!("Cancelled"),
+                    (false, false) => t!("Finished"),
                 };
                 let summary = format!("{outcome}: {}", s.run.progress.summary());
                 self.log(
@@ -363,20 +427,81 @@ impl App {
                     ..Default::default()
                 };
                 s.plan = Some(job.plan);
-                self.log(LogLevel::Info, "Job loaded; Start resumes it");
+                self.log(LogLevel::Info, t!("Job loaded; Start resumes it"));
                 vec![]
             }
             Event::JobLoaded { result: Err(e), .. } => {
-                self.log(LogLevel::Error, format!("Could not open the job: {e}"));
+                self.log(
+                    LogLevel::Error,
+                    t!("Could not open the job: %{error}", error = e),
+                );
+                vec![]
+            }
+            Event::Searched { request, .. } if request != self.search_request => vec![],
+            Event::TextSearched { request, .. } if request != self.text_request => vec![],
+            Event::Searched {
+                result: Ok(page), ..
+            } => {
+                self.log(
+                    LogLevel::Info,
+                    t!(
+                        "Search: %{count} results",
+                        count = crate::format::count(page.total.into())
+                    ),
+                );
+                for diagnostic in &page.diagnostics {
+                    self.log(LogLevel::Warn, format!("Search: {diagnostic}"));
+                }
+                self.state.search.catalogue = Lookup::Done(page);
+                vec![]
+            }
+            Event::Searched { result: Err(e), .. } => {
+                self.log(
+                    LogLevel::Error,
+                    t!("Search failed: %{error}", error = e.message),
+                );
+                self.state.search.catalogue = Lookup::Failed(e);
+                vec![]
+            }
+            Event::TextSearched {
+                result: Ok(matches),
+                ..
+            } => {
+                self.log(
+                    LogLevel::Info,
+                    t!(
+                        "Search in the text: %{count} matches",
+                        count = matches.count
+                    ),
+                );
+                self.state.search.text = Lookup::Done(matches);
+                vec![]
+            }
+            Event::TextSearched { result: Err(e), .. } => {
+                self.log(
+                    LogLevel::Error,
+                    t!("Search in the text failed: %{error}", error = e.message),
+                );
+                self.state.search.text = Lookup::Failed(e);
                 vec![]
             }
         }
     }
 
+    /// Records a catalogue search that cannot be sent.
+    fn search_failed(&mut self, message: String) -> Vec<Command> {
+        self.log(LogLevel::Warn, message.clone());
+        self.state.search.catalogue = Lookup::Failed(Failure {
+            message,
+            blocked: false,
+        });
+        vec![]
+    }
+
     /// Changes the settings in force and the ones to save alike.
     fn change_settings(&mut self, f: impl Fn(&mut Settings)) -> Vec<Command> {
         if self.state.run.phase.is_active() {
-            self.log(LogLevel::Warn, "Settings cannot change during a run");
+            self.log(LogLevel::Warn, t!("Settings cannot change during a run"));
             return vec![];
         }
         let before = self.state.settings.clone();
@@ -405,15 +530,26 @@ impl App {
     /// Takes a new plan, ready to start.
     fn set_plan(&mut self, plan: Plan) {
         let est = &plan.estimate;
-        let mut msg = format!(
-            "Plan: {} items, {}{} views, {} requests",
-            est.items,
-            if est.views_known { "" } else { "about " },
-            est.views,
-            est.metadata_requests + est.image_requests + est.text_requests
-        );
+        let requests = est.metadata_requests + est.image_requests + est.text_requests;
+        let mut msg = if est.views_known {
+            t!(
+                "Plan: %{items} items, %{views} views, %{requests} requests",
+                items = est.items,
+                views = est.views,
+                requests = requests
+            )
+        } else {
+            t!(
+                "Plan: %{items} items, about %{views} views, %{requests} requests",
+                items = est.items,
+                views = est.views,
+                requests = requests
+            )
+        }
+        .into_owned();
         if let Some(min) = est.minimum {
-            msg.push_str(&format!(", at least {}", crate::format::duration(min)));
+            msg.push_str(", ");
+            msg.push_str(&t!("at least %{time}", time = crate::format::duration(min)));
         }
         self.log(LogLevel::Info, msg);
         self.state.run = Run {
@@ -462,7 +598,7 @@ impl App {
     fn start(&mut self, only: Option<Vec<ItemId>>) -> Vec<Command> {
         let s = &mut self.state;
         let (Some(resolved), Some(plan)) = (s.target.resolved.clone(), s.plan.clone()) else {
-            self.log(LogLevel::Warn, "Resolve a target first");
+            self.log(LogLevel::Warn, t!("Resolve a target first"));
             return vec![];
         };
         if s.run.phase.is_active() || s.run.phase == Phase::Planning {
@@ -471,7 +607,9 @@ impl App {
         if !s.settings.has_contact() {
             self.log(
                 LogLevel::Error,
-                "Set a contact address in the settings first; it is sent to Gallica with every request",
+                t!(
+                    "Set a contact address in the settings first; it is sent to Gallica with every request"
+                ),
             );
             return vec![];
         }
@@ -510,11 +648,11 @@ impl App {
             },
             ..Default::default()
         };
-        let message = format!(
-            "Starting: {} items as {} into {}",
-            selected,
-            s.settings.variant,
-            s.settings.output_dir.display()
+        let message = t!(
+            "Starting: %{items} items as %{variant} into %{folder}",
+            items = selected,
+            variant = s.settings.variant,
+            folder = s.settings.output_dir.display()
         );
         self.log(LogLevel::Info, message);
         vec![
@@ -534,7 +672,7 @@ impl App {
             .as_ref()
             .and_then(|p| p.items.get(item))
             .map(|i| i.ark.name().to_string())
-            .unwrap_or_else(|| format!("item {item}"))
+            .unwrap_or_else(|| t!("item %{number}", number = item).into_owned())
     }
 
     /// Logs an application message (see [`crate::log`]).
@@ -794,6 +932,19 @@ mod tests {
             app.state.settings.contact.as_deref(),
             Some("other@example.org")
         );
+    }
+
+    #[test]
+    fn the_language_is_a_setting() {
+        let mut app = App::new(Settings::default());
+        let cmds = app.update(Action::SetLanguage(Some("fr_FR.UTF-8".into())));
+        assert_eq!(app.state.settings.language.as_deref(), Some("fr"));
+        match &cmds[..] {
+            [Command::SaveSettings(saved)] => assert_eq!(saved.language.as_deref(), Some("fr")),
+            other => panic!("{other:?}"),
+        }
+        app.update(Action::SetLanguage(Some("klingon".into())));
+        assert_eq!(app.state.settings.language, None, "the one of the system");
     }
 
     #[test]

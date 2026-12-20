@@ -14,7 +14,7 @@ The project is built in layers:
 
 | Binary | Crate | What it is |
 |---|---|---|
-| `gallica` | `crates/gallica-tui` | headless commands (`info`, `plan`, `download`) and the terminal UI (`tui`, also the default) |
+| `gallica` | `crates/gallica-tui` | headless commands (`info`, `plan`, `download`), the MCP server (`mcp`) and the terminal UI (`tui`, also the default) |
 | `gallica-gui` | `crates/gallica-gui` | the desktop GUI (egui/eframe) |
 
 Both are thin front ends over `crates/gallica-core`, the UI-agnostic
@@ -32,10 +32,20 @@ gallica plan https://gallica.bnf.fr/ark:/12148/cb327110547/ --years 1921-1925
 gallica download https://gallica.bnf.fr/ark:/12148/cb327110547/ \
     --years 1921-1925 --out ~/Gallica --contact you@example.org
 
+# Find something to download: one page of the catalogue, with the ARKs
+gallica search belles images --kind periodical --years 1900-1930
+gallica search --title "petit journal" --author hugo --start 21
+
+# Where does a document mention something? (pages with an excerpt)
+gallica search-text bpt6k961263c exposition coloniale
+
 # Interactive
 gallica tui
 gallica-gui
 ```
+
+Both interfaces search the catalogue too: `/` in the terminal UI, the Search
+button in the GUI. Taking a result makes it the target.
 
 Files land in `<out>/<ark> - <title>/<year>/<date> <ark>/f0001.jpg` with a
 `metadata.json` per issue and a `done.json` marker; running the same target
@@ -51,6 +61,60 @@ environment variables override the file, e.g. `GALLICA_CONTACT=you@example.org`
 saved. A quota left out keeps the BnF's figure, so
 `GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE=10` changes that one only;
 `unlimited` lifts a limit.
+
+The applications speak English, Chinese (简体中文), Hindi, Spanish, French,
+Portuguese, Russian, Indonesian and German. They take the language of the
+system; `--lang fr`, `language = "fr"` in the settings or `GALLICA_LANGUAGE`
+name another, as do the Language menu of the GUI and `L` in the terminal UI.
+The help of the command line (`--help`), the diagnostics of `-v` and what the
+MCP tools describe stay in English. For Chinese and Hindi the GUI borrows a
+font from the system.
+
+### For AI assistants
+
+`gallica mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
+server. Its tools are `search` (the catalogue: words, title, author, kind of
+document, years, or a CQL query), `search_text` (the text of one document) and
+the headless commands: `info`, `plan` and `download`, which reports progress,
+stops when the request is cancelled and resumes like the command does. The settings and flags of the command line are the defaults
+of the tools, which can choose the years, the number of issues and the image
+variant for one call. Calls run one at a time against the same quotas, whatever
+the number of clients.
+
+Without options it serves one client on standard input and output, for a client
+that starts servers from a command:
+
+```json
+{ "mcpServers": { "gallica": { "command": "gallica", "args": ["mcp", "--contact", "you@example.org"] } } }
+```
+
+With `--listen` it serves over HTTP (the Streamable HTTP transport) at `/mcp`,
+for clients on other machines. With a bearer token of 16 characters at least in
+`GALLICA_MCP_TOKEN` or in `--token-file`, every request must carry it. Without
+one the server starts all the same, says so, and answers whoever reaches it:
+set a token for anything but a trial on the local machine.
+
+```sh
+export GALLICA_MCP_TOKEN="$(openssl rand -hex 32)"
+gallica mcp --listen 127.0.0.1:8080 --allowed-host gallica.example.org \
+    --contact you@example.org --out /srv/gallica
+```
+
+```json
+{ "mcpServers": { "gallica": { "type": "http", "url": "https://gallica.example.org/mcp",
+    "headers": { "Authorization": "Bearer <token>" } } } }
+```
+
+The GUI starts the same HTTP server from File > Start MCP server, on
+`127.0.0.1:8377` unless `mcp_listen` in the settings (or `GALLICA_MCP_LISTEN`)
+says otherwise. It shares the quotas of the application, takes the settings of
+the moment as defaults, and stops with Stop MCP server or with the application.
+
+The server speaks plain HTTP: put a reverse proxy with TLS in front of it
+before it is reached from another machine, or the token travels in clear.
+`--allowed-host` names the host clients use (the one of the proxy); requests
+for any other name than a local one are refused. Over HTTP the files go to the
+output folder of the server, which the clients cannot change.
 
 ## The SDK
 

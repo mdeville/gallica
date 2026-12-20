@@ -1,9 +1,10 @@
 //! GUI-only state: text buffers, selection, dialogs.
 
+use rust_i18n::t;
 use std::path::PathBuf;
 use std::sync::mpsc;
 
-use gallica_core::{AppState, Confirm, VariantSpec, format};
+use gallica_core::{AppState, Confirm, SearchForm, VariantSpec, format};
 
 use crate::thumbs::Thumbnails;
 
@@ -59,9 +60,30 @@ impl Buffers {
                     _ => DEFAULT_WIDTH,
                 };
                 self.width = width.to_string();
-                Err(format!("invalid width {text:?}"))
+                Err(t!("invalid width %{text}", text = format!("{text:?}")).into_owned())
             }
         }
+    }
+}
+
+/// The search window. Its results are in the application state.
+#[derive(Debug, Default)]
+pub struct SearchWindow {
+    /// The window is shown.
+    pub open: bool,
+    /// What is typed in the form.
+    pub form: SearchForm,
+    /// What is wrong with the form.
+    pub error: Option<String>,
+    /// Put the keyboard in the first field: the window has just opened.
+    pub focus: bool,
+}
+
+impl SearchWindow {
+    /// Shows the window, ready to type.
+    pub fn show(&mut self) {
+        self.open = true;
+        self.focus = true;
     }
 }
 
@@ -76,6 +98,15 @@ pub struct GuiState {
     pub confirm: Option<Confirm>,
     /// About window shown.
     pub show_about: bool,
+    /// The search window.
+    pub search: SearchWindow,
+    /// A language chosen in the menu, whose font is to load before the next
+    /// frame.
+    pub language: Option<gallica_core::Language>,
+    /// The fonts of the system taken for the languages that need one.
+    pub fonts: crate::fonts::Fonts,
+    /// The MCP server, while it runs.
+    pub mcp: Option<gallica_mcp::http::Running>,
     /// Log panel expanded.
     pub show_log: bool,
     /// Result channel of a folder picker in progress.

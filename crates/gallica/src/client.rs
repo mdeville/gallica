@@ -255,7 +255,29 @@ fn http_client(
         .timeout(timeout)
         .connect_timeout(connect_timeout)
         .gzip(true)
+        .tls_backend_preconfigured(tls()?)
         .build()?)
+}
+
+/// TLS as the client speaks it: the root certificates of Mozilla, carried in
+/// the program, so that it works the same on a system that has none or other
+/// ones.
+fn tls() -> Result<rustls::ClientConfig> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    // Also for the process, where there is none yet: reqwest is built without
+    // a provider, and another client of the program (the tests have one) would
+    // panic for lack of it.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::InvalidArgument(format!("TLS: {e}")))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    // reqwest leaves this to who configures TLS.
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(config)
 }
 
 /// A Gallica API client. Cheap to clone; clones share connections, the
@@ -662,17 +684,37 @@ fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     let date = jiff::fmt::rfc2822::DateTimeParser::new()
         .parse_timestamp(value)
         .ok()?;
+    let date = SystemTime::try_from(date).ok()?;
     // A date in the past: the wait is over.
-    Some(
-        SystemTime::from(date)
-            .duration_since(now)
-            .unwrap_or_default(),
-    )
+    Some(date.duration_since(now).unwrap_or_default())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The client is built with TLS: on an `https` address it opens a
+    /// connection and starts a handshake. Without TLS it fails before it
+    /// connects, on every request to the BnF.
+    #[tokio::test]
+    async fn speaks_tls() {
+        use tokio::io::AsyncReadExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("https://{}", listener.local_addr().unwrap());
+        let client = Client::builder().base_url(&base).unwrap().build().unwrap();
+        let request = tokio::spawn(async move {
+            let url = client.url("/anything").unwrap();
+            client.get_text(url).await
+        });
+        let accepted = tokio::time::timeout(Duration::from_secs(10), listener.accept()).await;
+        let (mut stream, _) = accepted.expect("the client connects").unwrap();
+        let mut first = [0u8; 1];
+        stream.read_exact(&mut first).await.unwrap();
+        // The record type of a TLS handshake.
+        assert_eq!(first[0], 0x16);
+        request.abort();
+    }
 
     #[test]
     fn reads_retry_after() {

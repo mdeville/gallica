@@ -1,5 +1,6 @@
 //! Human readable formatting shared by the front ends.
 
+use rust_i18n::t;
 use std::time::{Duration, SystemTime};
 
 /// `1.2 MB`, `830 KB`, `12 B`.
@@ -70,7 +71,8 @@ pub fn parse_years(s: &str) -> Result<Option<(u16, u16)>, String> {
     }
     let year = |s: &str| {
         let s = s.trim();
-        s.parse::<u16>().map_err(|_| format!("invalid year {s:?}"))
+        s.parse::<u16>()
+            .map_err(|_| t!("invalid year %{text}", text = format!("{s:?}")).into_owned())
     };
     let (a, b) = s.split_once('-').unwrap_or((s, s));
     let (a, b) = (year(a)?, year(b)?);
@@ -81,7 +83,7 @@ pub fn parse_years(s: &str) -> Result<Option<(u16, u16)>, String> {
 pub fn clock(at: SystemTime) -> String {
     match jiff::Timestamp::try_from(at) {
         Ok(t) => t
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .strftime("%H:%M:%S")
             .to_string(),
         Err(_) => "--:--:--".into(),

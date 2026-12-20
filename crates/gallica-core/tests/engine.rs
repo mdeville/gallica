@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use gallica::Quotas;
 use gallica_core::{
-    Action, App, Engine, ItemStatus, LogBuffer, LogEntry, Phase, Settings, VariantSpec,
+    Action, App, DocumentKind, Engine, Event, ItemStatus, LogBuffer, LogEntry, Lookup, Phase,
+    SearchRequest, Settings, TargetStatus, TextSearchRequest, VariantSpec,
 };
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -485,4 +486,196 @@ async fn saves_are_finished_before_leaving() {
     }
     engine.finish_saves().await;
     assert_eq!(Settings::load_file(&path).unwrap().max_issues, Some(20));
+}
+
+/// A Gallica that answers searches, with what the current API answers.
+async fn mock_search() -> MockServer {
+    let gateway = |name: &str| {
+        let file = Path::new("../gallica/tests/fixtures/gateway").join(name);
+        let body = std::fs::read_to_string(file).unwrap();
+        ResponseTemplate::new(200).set_body_raw(body, "text/xml; charset=UTF-8")
+    };
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/recherche/sru/gallica/1.0.0/sru"))
+        .respond_with(gateway("sru.xml"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/occurence/texte/gallica/1.0.0/ContentSearch"))
+        .respond_with(gateway("contentsearch.xml"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/position/texte/gallica/1.0.0/ContentSearch"))
+        .respond_with(gateway("contentsearch_page.xml"))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// The value of a parameter of the only request the server received.
+async fn sent(server: &MockServer, name: &str) -> Option<String> {
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    let value = requests[0].url.query_pairs().find(|(k, _)| k == name);
+    value.map(|(_, v)| v.into_owned())
+}
+
+#[tokio::test]
+async fn searches_the_catalogue() {
+    let server = mock_search().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(settings(&server, out.path()));
+
+    let request = SearchRequest {
+        title: "figaro".into(),
+        kind: Some(DocumentKind::Periodical),
+        limit: 5,
+        ..SearchRequest::default()
+    };
+    h.act(Action::Search(request.clone()));
+    assert!(h.app.state.search.catalogue.is_running());
+    h.wait_until(|app| !app.state.search.catalogue.is_running())
+        .await;
+
+    let page = h.app.state.search.catalogue.done().expect("an answer");
+    assert_eq!(page.total, 567);
+    assert_eq!(page.start, 1);
+    assert_eq!(page.next, Some(1 + page.hits.len() as u32));
+    let first = &page.hits[0];
+    assert_eq!(first.ark.as_ref().unwrap().name(), "cb34447474s");
+    assert_eq!(first.title.as_deref(), Some("Figaro (Paris. 1838)"));
+    assert_eq!(first.views, Some(68));
+    assert_eq!(h.app.state.search.request, Some(request));
+    // Neither the target nor the plan moved.
+    assert_eq!(h.app.state.target.status, TargetStatus::Idle);
+    assert_eq!(h.app.state.run.phase, Phase::Idle);
+
+    assert_eq!(
+        sent(&server, "query").await.unwrap(),
+        r#"(dc.title all "figaro") and (dc.type all "fascicule")"#
+    );
+    assert_eq!(sent(&server, "maximumRecords").await.unwrap(), "5");
+    assert_eq!(sent(&server, "startRecord").await.unwrap(), "1");
+}
+
+#[tokio::test]
+async fn an_empty_search_is_not_sent() {
+    let server = mock_search().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(settings(&server, out.path()));
+
+    h.act(Action::Search(SearchRequest::text("  ")));
+    assert!(matches!(h.app.state.search.catalogue, Lookup::Failed(_)));
+    for (target, query) in [("", "paris"), ("bpt6k961263c", " ")] {
+        h.act(Action::SearchText(TextSearchRequest {
+            target: target.into(),
+            query: query.into(),
+            view: None,
+        }));
+        assert!(matches!(h.app.state.search.text, Lookup::Failed(_)));
+    }
+    // The text of a periodical is searched issue by issue.
+    h.act(Action::SearchText(TextSearchRequest {
+        target: "cb327110547".into(),
+        query: "paris".into(),
+        view: None,
+    }));
+    h.wait_until(|app| !app.state.search.text.is_running())
+        .await;
+    match &h.app.state.search.text {
+        Lookup::Failed(failure) => assert!(failure.message.contains("periodical")),
+        other => panic!("{other:?}"),
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn searches_the_text_of_a_document() {
+    let server = mock_search().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(settings(&server, out.path()));
+    let mut request = TextSearchRequest {
+        target: "https://gallica.bnf.fr/ark:/12148/bpt6k961263c/f3.item".into(),
+        query: " paris ".into(),
+        view: None,
+    };
+
+    h.act(Action::SearchText(request.clone()));
+    h.wait_until(|app| !app.state.search.text.is_running())
+        .await;
+    let matches = h.app.state.search.text.done().expect("an answer");
+    assert_eq!(matches.ark.as_ref().unwrap().name(), "bpt6k961263c");
+    assert_eq!(matches.query, "paris");
+    assert_eq!(matches.count, 2);
+    let pages: Vec<Option<u32>> = matches.matches.iter().map(|m| m.page).collect();
+    assert_eq!(pages, [Some(1), Some(7)]);
+    assert!(matches.matches[1].excerpt.contains("Paris"));
+    assert_eq!(sent(&server, "query").await.unwrap(), "paris");
+    assert_eq!(sent(&server, "page").await, None);
+
+    // On one view: the place of the words.
+    let server = mock_search().await;
+    let mut h = Harness::new(settings(&server, out.path()));
+    request.view = Some(1);
+    h.act(Action::SearchText(request));
+    h.wait_until(|app| !app.state.search.text.is_running())
+        .await;
+    let matches = h.app.state.search.text.done().expect("an answer");
+    assert_eq!(matches.view, Some(1));
+    assert_eq!(matches.matches[0].words.len(), 5);
+    assert_eq!(sent(&server, "page").await.unwrap(), "1");
+}
+
+#[tokio::test]
+async fn a_search_leaves_the_target_alone() {
+    let server = mock_gallica().await;
+    Mock::given(method("GET"))
+        .and(path("/recherche/sru/gallica/1.0.0/sru"))
+        .respond_with(xml("sru.xml"))
+        .mount(&server)
+        .await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(settings(&server, out.path()));
+
+    // Asked while the target resolves: both answers count.
+    h.act(Action::SetInput("cb327110547".into()));
+    h.act(Action::Resolve);
+    h.act(Action::Search(SearchRequest::text("figaro")));
+    h.wait_until(|app| {
+        app.state.run.phase == Phase::Ready && !app.state.search.catalogue.is_running()
+    })
+    .await;
+    assert!(h.app.state.plan.is_some());
+    assert!(h.app.state.search.catalogue.done().is_some());
+
+    // The answer to a search that another replaced is ignored.
+    let before = h.app.state.search.clone();
+    h.app.apply(Event::Searched {
+        request: 0,
+        result: Err(gallica_core::Failure {
+            message: "late".into(),
+            blocked: false,
+        }),
+    });
+    assert_eq!(h.app.state.search.catalogue, before.catalogue);
+}
+
+#[tokio::test]
+async fn a_blocked_search_says_so() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(settings(&server, out.path()));
+    h.act(Action::Search(SearchRequest::text("figaro")));
+    h.wait_until(|app| !app.state.search.catalogue.is_running())
+        .await;
+    match &h.app.state.search.catalogue {
+        Lookup::Failed(failure) => assert!(failure.blocked),
+        other => panic!("{other:?}"),
+    }
 }

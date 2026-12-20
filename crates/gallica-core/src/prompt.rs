@@ -1,6 +1,9 @@
 //! The questions front ends ask before an action.
 
+use std::borrow::Cow;
+
 use crate::messages::Action;
+use rust_i18n::t;
 
 /// A yes/no question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,13 +18,13 @@ pub enum Confirm {
 
 impl Confirm {
     /// The question.
-    pub fn message(self) -> &'static str {
+    pub fn message(self) -> Cow<'static, str> {
         match self {
-            Confirm::StartFullRes => {
+            Confirm::StartFullRes => t!(
                 "The largest images are limited to 15 MB per minute by the BnF, about 10 pages.\nThe estimate in Details applies. Start anyway?"
-            }
-            Confirm::QuitRunning => "A run is in progress. Quit and cancel it?",
-            Confirm::Cancel => "Cancel the run? Starting it again resumes it.",
+            ),
+            Confirm::QuitRunning => t!("A run is in progress. Quit and cancel it?"),
+            Confirm::Cancel => t!("Cancel the run? Starting it again resumes it."),
         }
     }
 

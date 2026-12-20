@@ -1,13 +1,16 @@
 //! The application state: everything a front end needs to draw.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gallica::document::Date;
 use gallica::{Ark, QuotaClass};
+use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::format;
+use crate::search::Searches;
 use crate::settings::Settings;
 
 /// Index of an item in the plan.
@@ -24,6 +27,8 @@ pub struct AppState {
     pub plan: Option<Arc<Plan>>,
     /// The current or last run.
     pub run: Run,
+    /// The searches, which go on beside the rest.
+    pub search: Searches,
     /// Set once the user asked to quit.
     pub quit: bool,
 }
@@ -117,12 +122,17 @@ impl Resolved {
                 let span = match (years.first(), years.last()) {
                     (Some(a), Some(b)) if a != b => format!("{a}–{b}"),
                     (Some(a), _) => a.to_string(),
-                    _ => "no year".into(),
+                    _ => t!("no year").into_owned(),
                 };
                 match total_issues {
-                    Some(n) => format!("Periodical, {span}, {n} issues"),
-                    None => format!("Periodical, {span}"),
+                    Some(n) => t!(
+                        "Periodical, %{years}, %{issues} issues",
+                        years = span,
+                        issues = n
+                    ),
+                    None => t!("Periodical, %{years}", years = span),
                 }
+                .into_owned()
             }
             Resolved::Document {
                 date,
@@ -130,11 +140,14 @@ impl Resolved {
                 views,
                 ..
             } => {
-                let mut s = typedoc.clone().unwrap_or_else(|| "Document".into());
+                let mut s = typedoc
+                    .clone()
+                    .unwrap_or_else(|| t!("Document").into_owned());
                 if let Some(d) = date {
                     s.push_str(&format!(", {d}"));
                 }
-                s.push_str(&format!(", {views} views"));
+                s.push_str(", ");
+                s.push_str(&t!("%{count} views", count = views));
                 s
             }
         }
@@ -209,21 +222,23 @@ impl Run {
     /// The phase and the counters on one line, parts separated by `sep`.
     pub fn status_line(&self, sep: &str) -> String {
         let p = &self.progress;
-        let mut parts = vec![self.phase.label().to_string()];
+        let mut parts = vec![self.phase.label().into_owned()];
         if p.items_total > 0 {
-            parts.push(format!("{}/{} items", p.items_done, p.items_total));
-            parts.push(match p.views_total {
-                Some(total) => format!("{}/{total} views", p.views_done),
-                None => format!("{}/? views", p.views_done),
-            });
+            let items = format!("{}/{}", p.items_done, p.items_total);
+            parts.push(t!("%{count} items", count = items).into_owned());
+            let views = match p.views_total {
+                Some(total) => format!("{}/{total}", p.views_done),
+                None => format!("{}/?", p.views_done),
+            };
+            parts.push(t!("%{count} views", count = views).into_owned());
             parts.push(format::bytes(p.bytes));
             if self.phase.is_active() {
                 parts.extend(p.pace());
             } else if p.finished_at.is_some() {
-                parts.push(format!("in {}", format::duration(p.elapsed())));
+                parts.push(t!("in %{time}", time = format::duration(p.elapsed())).into_owned());
             }
             if p.failed_items > 0 {
-                parts.push(format!("{} failed", p.failed_items));
+                parts.push(t!("%{count} failed", count = p.failed_items).into_owned());
             }
         }
         parts.join(sep)
@@ -259,16 +274,16 @@ impl Phase {
     }
 
     /// Short label.
-    pub fn label(&self) -> &str {
+    pub fn label(&self) -> Cow<'static, str> {
         match self {
-            Phase::Idle => "Idle",
-            Phase::Resolving => "Resolving",
-            Phase::Planning => "Planning",
-            Phase::Ready => "Ready",
-            Phase::Running => "Running",
-            Phase::Paused => "Paused",
-            Phase::Finished => "Finished",
-            Phase::Failed(_) => "Failed",
+            Phase::Idle => t!("Idle"),
+            Phase::Resolving => t!("Resolving"),
+            Phase::Planning => t!("Planning"),
+            Phase::Ready => t!("Ready"),
+            Phase::Running => t!("Running"),
+            Phase::Paused => t!("Paused"),
+            Phase::Finished => t!("Finished"),
+            Phase::Failed(_) => t!("Failed"),
         }
     }
 }
@@ -306,13 +321,13 @@ pub enum ItemStatus {
 
 impl ItemStatus {
     /// Short label.
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> Cow<'static, str> {
         match self {
-            ItemStatus::Pending => "pending",
-            ItemStatus::Fetching => "fetching",
-            ItemStatus::Done => "done",
-            ItemStatus::Skipped => "skipped",
-            ItemStatus::Failed => "failed",
+            ItemStatus::Pending => t!("pending"),
+            ItemStatus::Fetching => t!("fetching"),
+            ItemStatus::Done => t!("done"),
+            ItemStatus::Skipped => t!("skipped"),
+            ItemStatus::Failed => t!("failed"),
         }
     }
 }
@@ -389,25 +404,34 @@ impl Progress {
     pub fn pace(&self) -> Vec<String> {
         let mut parts = vec![format::rate(self.rate())];
         if let Some(eta) = self.eta() {
-            parts.push(format!("ETA {}", format::duration(eta)));
+            parts.push(t!("ETA %{time}", time = format::duration(eta)).into_owned());
         }
         if let Some((class, left)) = self.current_quota_wait() {
-            parts.push(format!("quota {class:?} {}", format::duration(left)));
+            parts.push(
+                t!(
+                    "quota %{class} %{time}",
+                    class = format!("{class:?}"),
+                    time = format::duration(left)
+                )
+                .into_owned(),
+            );
         }
         parts
     }
 
     /// What the run did, in words.
     pub fn summary(&self) -> String {
-        let mut s = format!(
-            "{} items, {} views, {} in {}",
-            self.items_done,
-            self.views_done,
-            format::bytes(self.bytes),
-            format::duration(self.elapsed()),
-        );
+        let mut s = t!(
+            "%{items} items, %{views} views, %{size} in %{time}",
+            items = self.items_done,
+            views = self.views_done,
+            size = format::bytes(self.bytes),
+            time = format::duration(self.elapsed())
+        )
+        .into_owned();
         if self.failed_items > 0 {
-            s.push_str(&format!(", {} failed", self.failed_items));
+            s.push_str(", ");
+            s.push_str(&t!("%{count} failed", count = self.failed_items));
         }
         s
     }

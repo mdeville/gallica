@@ -29,7 +29,7 @@ pub enum Error {
     NotFound(String),
 
     /// A transport level error (DNS, TLS, connection reset, timeout...).
-    #[error("transport error: {0}")]
+    #[error("transport error: {}", causes(.0))]
     Transport(#[from] reqwest::Error),
 
     /// The server answered with XML that could not be parsed or that did not
@@ -146,6 +146,21 @@ fn body_hint(body: &Option<String>) -> String {
         Some(b) if !b.trim().is_empty() => format!(": {}", b.trim()),
         _ => String::new(),
     }
+}
+
+/// The error with what caused it: reqwest only says "error sending request".
+fn causes(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let cause_text = cause.to_string();
+        if !text.contains(&cause_text) {
+            text.push_str(": ");
+            text.push_str(&cause_text);
+        }
+        source = cause.source();
+    }
+    text
 }
 
 fn path_hint(path: &Option<std::path::PathBuf>) -> String {

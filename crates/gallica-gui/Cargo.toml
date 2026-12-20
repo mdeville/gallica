@@ -14,10 +14,13 @@
 	eframe.workspace = true
 	egui.workspace = true
 	egui_extras.workspace = true
+	fontdb.workspace = true
 	gallica-core = { path = "../gallica-core" }
+	gallica-mcp = { path = "../gallica-mcp" }
 	image.workspace = true
 	lru.workspace = true
 	rfd.workspace = true
+	rust-i18n.workspace = true
 	tokio.workspace = true
 	tracing.workspace = true
 

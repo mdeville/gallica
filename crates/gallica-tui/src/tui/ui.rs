@@ -1,7 +1,8 @@
-//! Drawing the six panels.
+//! Drawing the six panels and the search window.
 
 use gallica_core::{
-    AppState, ItemState, ItemStatus, LogLevel, Phase, PlanItem, TargetStatus, format,
+    AppState, ItemState, ItemStatus, LogLevel, Lookup, Phase, PlanItem, SearchPage, TargetStatus,
+    format,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -10,8 +11,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, Borders, Cell, Clear, Gauge, Paragraph, Row, Table, TableState, Wrap,
 };
+use rust_i18n::t;
+use unicode_width::UnicodeWidthStr;
 
-use super::state::{Field, Focus, SettingsRow, UiState};
+use super::state::{Field, Focus, SearchRow, SettingsRow, UiState};
 
 /// Draws the whole screen.
 pub fn draw(frame: &mut Frame, ui: &mut UiState, app: &AppState) {
@@ -43,33 +46,52 @@ pub fn draw(frame: &mut Frame, ui: &mut UiState, app: &AppState) {
     draw_log(frame, rows[3], ui);
     draw_footer(frame, rows[4], ui, app);
 
+    if ui.search.open {
+        draw_search(frame, area, ui, app);
+    }
     if let Some(confirm) = ui.confirm {
         draw_dialog(
             frame,
             area,
-            "Confirm",
-            &format!("{}\n\n[y] yes   [n] no", confirm.message()),
+            &t!("Confirm"),
+            &format!("{}\n\n{}", confirm.message(), t!("[y] yes   [n] no")),
         );
     }
     if ui.show_help {
-        draw_dialog(frame, area, "Keys", HELP);
+        draw_dialog(frame, area, &t!("Keys"), &help());
     }
 }
 
-const HELP: &str = "\
-Tab / Shift-Tab   move between panels
-Enter             Target: edit the URL or ARK (Enter resolves)
-                  Settings: edit / toggle / cycle the selected row
-Up / Down         move in Settings, Queue and Log
-Left / Right      Settings: previous / next image variant
-s                 start the run        p   pause / resume
-c                 cancel the run       r   retry failed items
-x                 clear the log (Log panel)
-?                 this help            q   quit
+/// The keys and what they do, in two columns.
+fn help() -> String {
+    let keys = [
+        ("Tab / Shift-Tab", t!("move between panels")),
+        ("Enter", t!("Target: edit the URL or ARK (Enter resolves)")),
+        ("", t!("Settings: edit / toggle / cycle the selected row")),
+        ("↑ / ↓", t!("move in Settings, Queue and Log")),
+        ("← / →", t!("Settings: previous / next image variant")),
+        ("s", t!("start the run")),
+        ("p", t!("pause / resume")),
+        ("c", t!("cancel the run")),
+        ("r", t!("retry failed items")),
+        ("/", t!("search the catalogue of Gallica")),
+        ("x", t!("clear the log (Log panel)")),
+        ("L", t!("next language")),
+        ("?", t!("this help")),
+        ("q", t!("quit")),
+    ];
+    let mut text = String::new();
+    for (key, what) in keys {
+        text.push_str(&crate::pad(key, 18));
+        text.push_str(&what);
+        text.push('\n');
+    }
+    text.push('\n');
+    text.push_str(&t!("Any key closes this window."));
+    text
+}
 
-Any key closes this window.";
-
-fn block(title: &str, focused: bool) -> Block<'_> {
+fn block(title: &str, focused: bool) -> Block<'static> {
     let b = Block::default()
         .borders(Borders::ALL)
         .title(format!(" {title} "));
@@ -88,17 +110,17 @@ fn draw_target(frame: &mut Frame, area: Rect, ui: &UiState, app: &AppState) {
         None => app.target.input.clone(),
     };
     let status: Span = match &app.target.status {
-        TargetStatus::Idle if text.is_empty() => "Enter a Gallica URL or ARK".dim(),
-        TargetStatus::Idle => "Enter to resolve".dim(),
-        TargetStatus::Resolving => "resolving...".yellow(),
+        TargetStatus::Idle if text.is_empty() => t!("Enter a Gallica URL or ARK").dim(),
+        TargetStatus::Idle => t!("Enter to resolve").dim(),
+        TargetStatus::Resolving => t!("resolving...").yellow(),
         TargetStatus::Resolved => match app.target.resolved.as_ref().and_then(|r| r.title()) {
-            Some(t) => format!("✓ {t}").green(),
-            None => "✓ resolved".green(),
+            Some(title) => format!("✓ {title}").green(),
+            None => format!("✓ {}", t!("resolved")).green(),
         },
         TargetStatus::Failed(e) => format!("✗ {e}").red(),
     };
     let inner_width = area.width.saturating_sub(2) as usize;
-    let status_width = status.content.chars().count() + 1;
+    let status_width = status.content.width() + 1;
     let field_width = inner_width.saturating_sub(status_width + 2).max(10);
     let shown: String = if editing.is_some() {
         text.clone()
@@ -111,7 +133,10 @@ fn draw_target(frame: &mut Frame, area: Rect, ui: &UiState, app: &AppState) {
         " ".into(),
         status,
     ]);
-    frame.render_widget(Paragraph::new(line).block(block("Target", focused)), area);
+    frame.render_widget(
+        Paragraph::new(line).block(block(&t!("Target"), focused)),
+        area,
+    );
     if let Some(e) = editing {
         let x = area.x + 1 + 2 + e.cursor.min(field_width) as u16;
         frame.set_cursor_position((x.min(area.x + area.width - 2), area.y + 1));
@@ -124,29 +149,36 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &AppState) {
         Some(resolved) => {
             lines.push(Line::from(resolved.summary()));
         }
-        None => lines.push("No target resolved yet.".dim().into()),
+        None => lines.push(t!("No target resolved yet.").dim().into()),
     }
     match (&app.plan, &app.run.phase) {
-        (_, Phase::Planning) => lines.push("Building the plan...".yellow().into()),
+        (_, Phase::Planning) => lines.push(t!("Building the plan...").yellow().into()),
         (Some(plan), _) => {
             let e = &plan.estimate;
-            lines.push(Line::from(format!(
-                "Plan: {} items, {}{} views",
-                e.items,
-                if e.views_known { "" } else { "~" },
-                format::count(e.views)
+            let views = format::count(e.views);
+            lines.push(Line::from(t!(
+                "Plan: %{items} items, %{views} views",
+                items = e.items,
+                views = if e.views_known {
+                    views
+                } else {
+                    format!("~{views}")
+                }
             )));
-            lines.push(Line::from(format!(
-                "{} requests, ~{}",
-                format::count(e.metadata_requests + e.image_requests + e.text_requests),
-                format::bytes(e.bytes_guess)
+            lines.push(Line::from(t!(
+                "%{requests} requests, ~%{size}",
+                requests = format::count(e.metadata_requests + e.image_requests + e.text_requests),
+                size = format::bytes(e.bytes_guess)
             )));
             match e.minimum {
                 Some(d) if d.as_secs() > 0 => lines.push(
-                    Line::from(format!("At least {} under the quotas", format::duration(d)))
-                        .yellow(),
+                    Line::from(t!(
+                        "At least %{time} under the quotas",
+                        time = format::duration(d)
+                    ))
+                    .yellow(),
                 ),
-                _ => lines.push("No per-minute quota for this variant".dim().into()),
+                _ => lines.push(t!("No per-minute quota for this variant").dim().into()),
             }
             lines.push(Line::from(app.settings.variant.description()).dim());
         }
@@ -155,7 +187,7 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &AppState) {
     frame.render_widget(
         Paragraph::new(lines)
             .wrap(Wrap { trim: true })
-            .block(block("Details", false)),
+            .block(block(&t!("Details"), false)),
         area,
     );
 }
@@ -164,6 +196,7 @@ fn draw_settings(frame: &mut Frame, area: Rect, ui: &UiState, app: &AppState) {
     let focused = ui.focus == Focus::Settings;
     let s = &app.settings;
     let mut lines: Vec<Line> = Vec::new();
+    let labels = column(SettingsRow::ALL.iter().map(|row| row.label()), 11);
     for (i, row) in SettingsRow::ALL.iter().enumerate() {
         let editing = ui.edit.as_ref().filter(|e| {
             matches!(
@@ -179,21 +212,27 @@ fn draw_settings(frame: &mut Frame, area: Rect, ui: &UiState, app: &AppState) {
             Some(e) if e.field == Field::Width => format!("width:{}_", e.text),
             Some(e) => format!("{}_", e.text),
             None => match row {
-                SettingsRow::Years => s.years.map(format::years).unwrap_or_else(|| "all".into()),
+                SettingsRow::Years => s
+                    .years
+                    .map(format::years)
+                    .unwrap_or_else(|| t!("all").into_owned()),
                 SettingsRow::MaxIssues => s
                     .max_issues
                     .map(|n| n.to_string())
-                    .unwrap_or_else(|| "all".into()),
+                    .unwrap_or_else(|| t!("all").into_owned()),
                 SettingsRow::Variant => format!("◂ {} ▸", s.variant),
                 SettingsRow::OutputDir => s.output_dir.display().to_string(),
                 SettingsRow::Overwrite => if s.overwrite { "[x]" } else { "[ ]" }.to_string(),
                 SettingsRow::SaveText => if s.save_text { "[x]" } else { "[ ]" }.to_string(),
-                SettingsRow::Contact => s.contact.clone().unwrap_or_else(|| "required".into()),
+                SettingsRow::Contact => s
+                    .contact
+                    .clone()
+                    .unwrap_or_else(|| t!("required").into_owned()),
             },
         };
         let selected = focused && ui.settings_row == i;
         let mut line = Line::from(vec![
-            Span::raw(format!("{:<11}", row.label())).dim(),
+            Span::raw(crate::pad(&row.label(), labels)).dim(),
             Span::raw(value),
         ]);
         if selected {
@@ -205,7 +244,7 @@ fn draw_settings(frame: &mut Frame, area: Rect, ui: &UiState, app: &AppState) {
         lines.push(line);
     }
     frame.render_widget(
-        Paragraph::new(lines).block(block("Settings", focused)),
+        Paragraph::new(lines).block(block(&t!("Settings"), focused)),
         area,
     );
 }
@@ -214,8 +253,9 @@ fn draw_queue(frame: &mut Frame, area: Rect, ui: &mut UiState, app: &AppState) {
     let focused = ui.focus == Focus::Queue;
     let Some(plan) = &app.plan else {
         frame.render_widget(
-            Paragraph::new("The plan appears here once a target is resolved.".dim())
-                .block(block("Queue", focused)),
+            Paragraph::new(t!("The plan appears here once a target is resolved.").dim())
+                .wrap(Wrap { trim: true })
+                .block(block(&t!("Queue"), focused)),
             area,
         );
         return;
@@ -256,8 +296,14 @@ fn draw_queue(frame: &mut Frame, area: Rect, ui: &mut UiState, app: &AppState) {
         .skip(first)
         .take(height)
         .map(|(i, item)| queue_row(item, app.run.items.get(i)));
-    let header = Row::new(vec!["date", "ark", "views", "state", ""])
-        .style(Style::default().add_modifier(Modifier::BOLD));
+    let header = Row::new(vec![
+        t!("date"),
+        "ark".into(),
+        t!("views"),
+        t!("state"),
+        "".into(),
+    ])
+    .style(Style::default().add_modifier(Modifier::BOLD));
     let widths = [
         Constraint::Length(10),
         Constraint::Length(14),
@@ -265,7 +311,7 @@ fn draw_queue(frame: &mut Frame, area: Rect, ui: &mut UiState, app: &AppState) {
         Constraint::Length(8),
         Constraint::Length(BAR_WIDTH as u16),
     ];
-    let title = format!("Queue ({} items)", plan.items.len());
+    let title = t!("Queue (%{count} items)", count = plan.items.len());
     let table = Table::new(rows, widths)
         .header(header)
         .block(block(&title, focused))
@@ -337,7 +383,7 @@ fn draw_progress(frame: &mut Frame, area: Rect, app: &AppState) {
         _ => Color::Blue,
     };
     let gauge = Gauge::default()
-        .block(block("Progress", false))
+        .block(block(&t!("Progress"), false))
         .gauge_style(Style::default().fg(color).bg(Color::DarkGray))
         .ratio(app.run.progress.fraction().clamp(0.0, 1.0))
         .label(app.run.status_line("  "));
@@ -379,35 +425,185 @@ fn draw_log(frame: &mut Frame, area: Rect, ui: &UiState) {
         })
         .collect();
     let title = if ui.log_scroll > 0 {
-        format!("Log (↑{})", ui.log_scroll)
+        format!("{} (↑{})", t!("Log"), ui.log_scroll)
     } else {
-        "Log".to_string()
+        t!("Log").into_owned()
     };
     frame.render_widget(Paragraph::new(lines).block(block(&title, focused)), area);
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, ui: &UiState, app: &AppState) {
-    let keys: &str = if ui.edit.is_some() {
-        "Enter apply · Esc cancel · Ctrl-U clear"
+    let keys = if ui.search.open {
+        t!("Search · Esc back to the download")
+    } else if ui.edit.is_some() {
+        t!("Enter apply · Esc cancel · Ctrl-U clear")
     } else {
         match (ui.focus, &app.run.phase) {
-            (_, Phase::Running) => "p pause · c cancel · Tab focus · ? help · q quit",
-            (_, Phase::Paused) => "p resume · c cancel · Tab focus · ? help · q quit",
-            (Focus::Target, _) => "Enter edit target · Tab focus · s start · ? help · q quit",
-            (Focus::Settings, _) => {
-                "↑↓ row · Enter edit/toggle · ←→ variant · s start · ? help · q quit"
+            (_, Phase::Running) => t!("p pause · c cancel · Tab focus · ? help · q quit"),
+            (_, Phase::Paused) => t!("p resume · c cancel · Tab focus · ? help · q quit"),
+            (Focus::Target, _) => {
+                t!("Enter edit target · / search · Tab focus · s start · ? help · q quit")
             }
-            (Focus::Queue, _) => "↑↓ select · r retry failed · s start · ? help · q quit",
-            (Focus::Log, _) => "↑↓ scroll · x clear · s start · ? help · q quit",
+            (Focus::Settings, _) => {
+                t!("↑↓ row · Enter edit/toggle · ←→ variant · s start · ? help · q quit")
+            }
+            (Focus::Queue, _) => t!("↑↓ select · r retry failed · s start · ? help · q quit"),
+            (Focus::Log, _) => t!("↑↓ scroll · x clear · s start · ? help · q quit"),
         }
     };
     frame.render_widget(Paragraph::new(Line::from(keys).dim()), area);
 }
 
+/// The search window, over the panels: the form, then one page of results.
+fn draw_search(frame: &mut Frame, area: Rect, ui: &mut UiState, app: &AppState) {
+    let popup = Rect {
+        x: area.x + area.width.min(4) / 2,
+        y: area.y + area.height.min(2) / 2,
+        width: area.width.saturating_sub(4),
+        height: area.height.saturating_sub(2),
+    };
+    if popup.width < 20 || popup.height < 10 {
+        return;
+    }
+    frame.render_widget(Clear, popup);
+    let title = t!("Search Gallica");
+    let frame_block = block(&title, true);
+    let inner = frame_block.inner(popup);
+    frame.render_widget(frame_block, popup);
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(SearchRow::ALL.len() as u16),
+            Constraint::Length(1),
+            Constraint::Min(2),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+    let search = &mut ui.search;
+
+    // The form.
+    let label_width = column(SearchRow::ALL.iter().map(|row| row.label()), 8);
+    let lines: Vec<Line> = SearchRow::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let selected = !search.in_results && i == search.row;
+            let value: Span = match (search.edit(*row), search.kind) {
+                (Some(edit), _) => Span::raw(edit.text.clone()),
+                (None, Some(kind)) => Span::raw(format!("◀ {} ▶", kind.label())),
+                (None, None) => format!("◀ {} ▶", t!("any")).dim(),
+            };
+            let marker = if selected { "> " } else { "  " };
+            let label = format!("{marker}{}", crate::pad(&row.label(), label_width));
+            let label = if selected { label.cyan() } else { label.into() };
+            Line::from(vec![label, value])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), rows[0]);
+    if !search.in_results
+        && let Some(edit) = search.edit(search.row())
+    {
+        let x = rows[0].x + 2 + label_width as u16 + edit.cursor as u16;
+        let y = rows[0].y + search.row as u16;
+        frame.set_cursor_position((x.min(rows[0].x + rows[0].width.saturating_sub(1)), y));
+    }
+
+    // What happened to the latest search.
+    let page = app.search.catalogue.done();
+    let status: Line = match (&search.error, &app.search.catalogue) {
+        (Some(error), _) => error.clone().red().into(),
+        (None, Lookup::Idle) => t!("Enter searches. All the lines given must match.")
+            .dim()
+            .into(),
+        (None, Lookup::Running) => t!("searching...").yellow().into(),
+        (None, Lookup::Failed(failure)) => format!("✗ {}", failure.message).red().into(),
+        (None, Lookup::Done(page)) => match page.range() {
+            Some((first, last)) => t!(
+                "%{count} results, %{first}–%{last}",
+                count = format::count(page.total.into()),
+                first = first,
+                last = last
+            )
+            .green()
+            .into(),
+            None => t!("No result").yellow().into(),
+        },
+    };
+    frame.render_widget(Paragraph::new(status), rows[1]);
+
+    // The results.
+    if let Some(page) = page.filter(|page| !page.hits.is_empty()) {
+        draw_results(frame, rows[2], search, page);
+    }
+
+    let keys = if search.in_results && page.is_some_and(|p| !p.hits.is_empty()) {
+        t!("↑↓ select · Enter take as target · ←→ page · Tab form · Esc close")
+    } else {
+        t!("↑↓ line · Enter search · ←→ kind · Tab results · Esc close")
+    };
+    frame.render_widget(Paragraph::new(Line::from(keys).dim()), rows[3]);
+}
+
+fn draw_results(
+    frame: &mut Frame,
+    area: Rect,
+    search: &mut super::state::SearchUi,
+    page: &SearchPage,
+) {
+    let selected = search
+        .table
+        .selected()
+        .unwrap_or(0)
+        .min(page.hits.len() - 1);
+    search.table.select(Some(selected));
+    let rows = page.hits.iter().enumerate().map(|(i, hit)| {
+        Row::new(vec![
+            Cell::from(format!("{:>5}", page.start as usize + i)),
+            Cell::from(hit.ark.as_ref().map_or("?", |ark| ark.name()).to_string()),
+            Cell::from(hit.date.clone().unwrap_or_default()),
+            Cell::from(hit.typedoc.clone().unwrap_or_default()),
+            Cell::from(hit.title.clone().unwrap_or_else(|| "?".into())),
+        ])
+    });
+    let header = Row::new(vec![
+        "    #".into(),
+        "ark".into(),
+        t!("date"),
+        t!("type"),
+        t!("title"),
+    ])
+    .style(Style::default().add_modifier(Modifier::BOLD));
+    let widths = [
+        Constraint::Length(5),
+        Constraint::Length(13),
+        Constraint::Length(10),
+        Constraint::Length(12),
+        Constraint::Min(10),
+    ];
+    let mut table = Table::new(rows, widths).header(header);
+    if search.in_results {
+        table = table
+            .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
+            .highlight_symbol("▶ ");
+    } else {
+        table = table.highlight_symbol("  ");
+    }
+    frame.render_stateful_widget(table, area, &mut search.table);
+}
+
+/// The width of a column of labels: the widest one and a blank, `least`
+/// at least.
+fn column<'a>(labels: impl Iterator<Item = std::borrow::Cow<'a, str>>, least: usize) -> usize {
+    labels
+        .map(|label| label.width() + 1)
+        .max()
+        .unwrap_or(0)
+        .max(least)
+}
+
 fn draw_dialog(frame: &mut Frame, area: Rect, title: &str, text: &str) {
     let lines: Vec<&str> = text.lines().collect();
-    let width =
-        (lines.iter().map(|l| l.chars().count()).max().unwrap_or(20) as u16 + 4).min(area.width);
+    let width = (lines.iter().map(|l| l.width()).max().unwrap_or(20) as u16 + 4).min(area.width);
     let height = (lines.len() as u16 + 2).min(area.height);
     let popup = Rect {
         x: area.x + (area.width.saturating_sub(width)) / 2,
@@ -429,7 +625,9 @@ mod tests {
     use super::*;
     use gallica_core::gallica::document::Date;
     use gallica_core::gallica::{Ark, QuotaClass};
-    use gallica_core::{Confirm, Estimate, Plan, Resolved, Run, Settings, Target};
+    use gallica_core::{
+        Confirm, DocumentKind, Estimate, Plan, Resolved, Run, SearchHit, Settings, Target,
+    };
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -604,6 +802,75 @@ mod tests {
         };
         ui.table.select(Some(1));
         insta::assert_snapshot!(render(100, 30, &mut ui, &app));
+    }
+
+    fn found() -> SearchPage {
+        let hit = |ark: &str, title: &str, date: &str| SearchHit {
+            ark: Some(Ark::new(ark).unwrap()),
+            title: Some(title.into()),
+            date: Some(date.into()),
+            typedoc: Some("fascicule".into()),
+            ..SearchHit::default()
+        };
+        SearchPage {
+            cql: String::new(),
+            total: 557,
+            start: 21,
+            next: Some(23),
+            hits: vec![
+                hit("cb34447474s", "Figaro (Paris. 1838)", "1838-1839"),
+                hit("cb34355551z", "Le Figaro (Paris. 1854)", "1854"),
+            ],
+            diagnostics: vec![],
+        }
+    }
+
+    #[test]
+    fn renders_the_search_window() {
+        let mut app = sample_state();
+        let mut ui = UiState::default();
+        ui.search.open = true;
+        for c in "figaro".chars() {
+            ui.search.title.insert(c);
+        }
+        ui.search.kind = Some(DocumentKind::Periodical);
+        let text = render(80, 24, &mut ui, &app);
+        for needle in [
+            "Search Gallica",
+            "> Words",
+            "Title   figaro",
+            "◀ periodical ▶",
+        ] {
+            assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+        }
+        assert!(text.contains("Enter searches"), "{text}");
+
+        app.search.catalogue = Lookup::Running;
+        assert!(render(80, 24, &mut ui, &app).contains("searching..."));
+
+        app.search.catalogue = Lookup::Done(found());
+        ui.search.in_results = true;
+        ui.search.table.select(Some(1));
+        let text = render(80, 24, &mut ui, &app);
+        for needle in [
+            "557 results, 21–22",
+            "   21 cb34447474s",
+            "▶    22 cb34355551z   1854       fascicule    Le Figaro (Paris. 1854)",
+            "Enter take as target",
+        ] {
+            assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+        }
+
+        app.search.catalogue = Lookup::Failed(gallica_core::Failure {
+            message: "HTTP 500".into(),
+            blocked: false,
+        });
+        assert!(render(80, 24, &mut ui, &app).contains("✗ HTTP 500"));
+        ui.search.error = Some("unknown years".into());
+        assert!(render(80, 24, &mut ui, &app).contains("unknown years"));
+        // Does not panic where it does not fit.
+        let _ = render(20, 8, &mut ui, &app);
+        let _ = render(30, 12, &mut ui, &app);
     }
 
     #[test]

@@ -13,6 +13,11 @@ build *args:
 tui *args:
     @cargo run -p gallica-tui --bin gallica -- "$@"
 
+# Run the MCP server: on stdin and stdout, or over HTTP with `just mcp --listen 127.0.0.1:8080` and a bearer token in GALLICA_MCP_TOKEN
+[positional-arguments]
+mcp *args:
+    @cargo run --quiet -p gallica-tui --bin gallica -- mcp "$@"
+
 # Run the desktop GUI
 [positional-arguments]
 gui *args:
@@ -34,6 +39,11 @@ check:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
     shellcheck scripts/*.sh
+
+# Remove what the builds left: the cargo target folder and the result links of nix
+clean:
+    cargo clean
+    rm -f result result-*
 
 # Check the dependencies: advisories, licences and sources
 deny:

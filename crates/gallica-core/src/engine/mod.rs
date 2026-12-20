@@ -3,6 +3,7 @@
 mod query;
 mod run;
 
+use rust_i18n::t;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -38,6 +39,10 @@ pub struct Engine {
     run: Option<JoinHandle<()>>,
     /// The resolution or the planning in progress.
     query: Option<JoinHandle<()>>,
+    /// The catalogue search in progress.
+    search: Option<JoinHandle<()>>,
+    /// The search in a text in progress.
+    text_search: Option<JoinHandle<()>>,
     /// The latest save, which waits for the ones before.
     save: Option<JoinHandle<()>>,
     issues: IssueCache,
@@ -59,7 +64,13 @@ impl Engine {
                 let _ = hook_tx.send(Event::QuotaWait { class, wait });
             })
             .build()?;
-        Ok(Engine {
+        Ok(Engine::with_client(client, tx, handle))
+    }
+
+    /// Builds an engine on a client that exists, such as the one of another
+    /// engine: both then count against the same quotas.
+    pub fn with_client(client: Client, tx: EventSender, handle: tokio::runtime::Handle) -> Engine {
+        Engine {
             client,
             tx,
             handle,
@@ -67,10 +78,12 @@ impl Engine {
             cancel: CancellationToken::new(),
             run: None,
             query: None,
+            search: None,
+            text_search: None,
             save: None,
             issues: IssueCache::default(),
             config_path: None,
-        })
+        }
     }
 
     /// Saves settings to this file instead of the platform config file.
@@ -147,17 +160,40 @@ impl Engine {
                     .unwrap_or_else(|e| Err(e.to_string()));
                 Event::JobLoaded { request, result }
             }),
+            Command::Search { request, search } => {
+                let client = self.client.clone();
+                let answer = async move {
+                    let result = query::search(&client, &search).await;
+                    Event::Searched { request, result }
+                };
+                let task = self.answer(answer);
+                replace(&mut self.search, task);
+            }
+            Command::SearchText { request, search } => {
+                let client = self.client.clone();
+                let answer = async move {
+                    let result = query::search_text(&client, &search).await;
+                    Event::TextSearched { request, result }
+                };
+                let task = self.answer(answer);
+                replace(&mut self.text_search, task);
+            }
             Command::SetUserAgent(user_agent) => match self.client.with_user_agent(&user_agent) {
                 Ok(client) => self.client = client,
                 Err(e) => {
-                    let message = format!("The contact address cannot be sent: {e}");
-                    let _ = self.tx.send(Event::Log(LogLevel::Error, message));
+                    let message = t!("The contact address cannot be sent: %{error}", error = e);
+                    let _ = self
+                        .tx
+                        .send(Event::Log(LogLevel::Error, message.into_owned()));
                 }
             },
             Command::SaveSettings(settings) => self.save(settings),
             Command::Quit => {
                 self.cancel_run();
                 self.stop_query();
+                for search in [self.search.take(), self.text_search.take()] {
+                    search.inspect(JoinHandle::abort);
+                }
             }
         }
     }
@@ -184,10 +220,15 @@ impl Engine {
     /// would be ignored, so its requests are not worth making.
     fn query(&mut self, answer: impl Future<Output = Event> + Send + 'static) {
         self.stop_query();
+        self.query = Some(self.answer(answer));
+    }
+
+    /// Spawns work whose outcome is one event.
+    fn answer(&self, answer: impl Future<Output = Event> + Send + 'static) -> JoinHandle<()> {
         let tx = self.tx.clone();
-        self.query = Some(self.handle.spawn(async move {
+        self.handle.spawn(async move {
             let _ = tx.send(answer.await);
-        }));
+        })
     }
 
     fn stop_query(&mut self) {
@@ -216,16 +257,28 @@ impl Engine {
             };
             let _ = tx.send(Event::Log(
                 LogLevel::Warn,
-                format!("Settings not saved: {error}"),
+                t!("Settings not saved: %{error}", error = error).into_owned(),
             ));
         }));
+    }
+}
+
+/// Puts `task` in `slot` and stops the one it held: its answer would be
+/// ignored, so its requests are not worth making.
+fn replace(slot: &mut Option<JoinHandle<()>>, task: JoinHandle<()>) {
+    if let Some(previous) = slot.replace(task) {
+        previous.abort();
     }
 }
 
 fn open_job(path: &std::path::Path) -> Result<Box<JobFile>, String> {
     let job: JobFile = job::read_json(path).map_err(|e| e.to_string())?;
     if job.version != job::JOB_VERSION {
-        return Err(format!("unsupported job file version {}", job.version));
+        return Err(t!(
+            "unsupported job file version %{version}",
+            version = job.version
+        )
+        .into_owned());
     }
     Ok(Box::new(job))
 }
@@ -236,19 +289,22 @@ pub fn is_blocked(e: &SdkError) -> bool {
     e.status() == Some(403)
 }
 
-const BLOCKED: &str = "The BnF refused the request (HTTP 403): access is denied to this client, \
-    which is not a quota (those answer 429 and are waited out). Nothing more can be downloaded \
-    until the BnF allows it.";
-
-fn retry_later(wait: Duration) -> String {
-    format!(
-        "The BnF asks to wait {} before any other request. Start again after that: \
-         the download resumes where it stopped.",
-        format::duration(wait)
+fn blocked() -> String {
+    t!(
+        "The BnF refused the request (HTTP 403): access is denied to this client, which is not a quota (those answer 429 and are waited out). Nothing more can be downloaded until the BnF allows it."
     )
+    .into_owned()
 }
 
-fn failure(e: SdkError) -> Failure {
+fn retry_later(wait: Duration) -> String {
+    t!(
+        "The BnF asks to wait %{time} before any other request. Start again after that: the download resumes where it stopped.",
+        time = format::duration(wait)
+    )
+    .into_owned()
+}
+
+pub(crate) fn failure(e: SdkError) -> Failure {
     Failure {
         blocked: is_blocked(&e),
         message: e.to_string(),
