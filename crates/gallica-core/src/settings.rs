@@ -65,7 +65,8 @@ pub struct Settings {
     pub overwrite: bool,
     /// Also fetch the plain text of each item.
     pub save_text: bool,
-    /// Restrict a periodical to these years (inclusive).
+    /// Restrict a periodical to these years (inclusive). They belong to a
+    /// target, so the settings file does not keep them: a job file does.
     pub years: Option<(u16, u16)>,
     /// Keep only the first N items of the plan.
     pub max_issues: Option<usize>,
@@ -151,11 +152,14 @@ impl Settings {
             builder =
                 builder.add_source(env.prefix_separator("_").separator("__").try_parsing(true));
         }
-        builder
+        let mut settings: Settings = builder
             .build()
             .map_err(parse)?
             .try_deserialize()
-            .map_err(parse)
+            .map_err(parse)?;
+        // Files written before the years stopped being saved have them.
+        settings.years = None;
+        Ok(settings)
     }
 
     /// Saves the settings to the configuration file.
@@ -165,7 +169,8 @@ impl Settings {
         Ok(path)
     }
 
-    /// Saves the settings to a file, creating parent directories.
+    /// Saves the settings to a file, creating parent directories. The years
+    /// are left out.
     pub fn save_to(&self, path: &Path) -> Result<(), SettingsError> {
         let io = |source| SettingsError::Io {
             path: path.to_path_buf(),
@@ -174,7 +179,11 @@ impl Settings {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(io)?;
         }
-        let text = toml::to_string_pretty(self).map_err(|e| SettingsError::Parse {
+        let kept = Settings {
+            years: None,
+            ..self.clone()
+        };
+        let text = toml::to_string_pretty(&kept).map_err(|e| SettingsError::Parse {
             path: path.to_path_buf(),
             message: e.to_string(),
         })?;
@@ -437,7 +446,15 @@ mod tests {
         s.save_to(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("variant = \"width:900\""), "{text}");
-        assert_eq!(Settings::load_from(&path).unwrap(), s);
+        assert!(!text.contains("years"), "{text}");
+        let kept = Settings {
+            years: None,
+            ..s.clone()
+        };
+        assert_eq!(Settings::load_from(&path).unwrap(), kept);
+        // A file of an earlier version has them: they are not read.
+        std::fs::write(&path, format!("years = [1914, 1914]\n{text}")).unwrap();
+        assert_eq!(Settings::load_from(&path).unwrap(), kept);
         assert!(s.user_agent().ends_with("contact:me@example.org"));
         assert!(!Settings::default().has_contact());
     }

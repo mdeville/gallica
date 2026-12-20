@@ -167,7 +167,9 @@ environment variables (`GALLICA_CONTACT`, `GALLICA_OUTPUT_DIR`, and `__` for
 nested keys: `GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE`). The UI and CLI flags then
 override per run. `App` keeps the settings of the file apart from those in
 force: saving writes the file's plus the changes made in the UI, never the
-values of the environment, of the flags or of an opened job.
+values of the environment, of the flags or of an opened job. The years are
+not saved and not read from the file: they belong to one target, and its job
+file keeps them.
 
 ```toml
 language = "fr"                      # of the messages; the one of the system when absent

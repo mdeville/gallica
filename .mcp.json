@@ -1,0 +1,15 @@
+{
+    "mcpServers": {
+        "gallica": {
+            "command": "nix",
+            "args": [
+                "develop",
+                "--command",
+                "just",
+                "mcp",
+                "--contact",
+                "mdeville@github.com"
+            ]
+        }
+    }
+}
