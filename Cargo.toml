@@ -42,8 +42,8 @@
 		quick-xml = "0.42"
 		ratatui = "0.30"
 		regex = "1"
-		# TLS is rustls with ring, installed by the SDK: the default provider of
-		# reqwest (aws-lc-rs) needs a C toolchain that the cross builds lack.
+		# TLS is set up by the SDK (rustls, aws-lc-rs, the roots of Mozilla), so
+		# reqwest brings no provider of its own.
 		reqwest = { version = "0.13", default-features = false, features = [
 			"rustls-no-provider",
 			"json",
@@ -54,7 +54,8 @@
 		rust-i18n = "4"
 		sys-locale = "0.3"
 		unicode-width = "0.2"
-		rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+		rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+		webpki-roots = "1"
 		rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 		rmcp = { version = "3.16", default-features = false, features = [
 			"macros",

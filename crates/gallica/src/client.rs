@@ -244,12 +244,6 @@ fn http_client(
     timeout: Duration,
     connect_timeout: Duration,
 ) -> Result<reqwest::Client> {
-    // reqwest is built without a TLS provider of its own. Installing one
-    // fails when there is one already, which is as good. rustls deprecates
-    // ring for its lack of post-quantum key exchange; it stays until the
-    // cross builds can compile aws-lc-rs.
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let mut headers = HeaderMap::new();
     headers.insert(
         USER_AGENT,
@@ -261,7 +255,29 @@ fn http_client(
         .timeout(timeout)
         .connect_timeout(connect_timeout)
         .gzip(true)
+        .tls_backend_preconfigured(tls()?)
         .build()?)
+}
+
+/// TLS as the client speaks it: the root certificates of Mozilla, carried in
+/// the program, so that it works the same on a system that has none or other
+/// ones.
+fn tls() -> Result<rustls::ClientConfig> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    // Also for the process, where there is none yet: reqwest is built without
+    // a provider, and another client of the program (the tests have one) would
+    // panic for lack of it.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::InvalidArgument(format!("TLS: {e}")))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    // reqwest leaves this to who configures TLS.
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(config)
 }
 
 /// A Gallica API client. Cheap to clone; clones share connections, the
