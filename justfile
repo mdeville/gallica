@@ -40,6 +40,11 @@ check:
     cargo test --workspace
     shellcheck scripts/*.sh
 
+# Remove what the builds left: the cargo target folder and the result links of nix
+clean:
+    cargo clean
+    rm -f result result-*
+
 # Check the dependencies: advisories, licences and sources
 deny:
     cargo deny check

@@ -11,6 +11,7 @@ Tools come from the Nix dev shell. Outside it (no direnv), prefix commands with
 
 - `just check`: formatting, clippy with warnings denied, tests, shellcheck. Must pass before a commit.
 - `just fmt`: format the Rust and Nix files.
+- `just clean`: remove the cargo `target` folder and the `result` links of Nix.
 - `just test -p gallica-core pause`: arguments go to `cargo test --workspace`.
 - `just tui info <ark>`, `just gui`: run the applications. These contact the real BnF servers.
 - `just mcp`: run the MCP server on stdin and stdout, or over HTTP with `--listen` and
