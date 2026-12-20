@@ -46,6 +46,14 @@ is the MCP server, a library over the core that both binaries start.
 - Behaviour goes in the core, so that all front ends get it. Front ends draw
   `AppState` and emit `Action`s. A new user-facing option usually needs the
   settings, the headless flags, the TUI and the GUI.
+- Text shown to the user goes through `t!` (rust-i18n), written in English,
+  with its translation added to every `locales/*.yml` of the crate: the test
+  `the_translations_are_complete` fails otherwise. Words that are parsed back
+  (variant names, `--kind` values) and `tracing` diagnostics are not translated.
+- Tests must not change the language (`lang::set`, `lang::apply`): it is global
+  to the process and the other tests compare English text. Ask for one message
+  with `t!(.., locale = "fr")`, or use a test binary with a single test, as
+  `crates/gallica-tui/tests/language.rs` does.
 - Log through `tracing`, or `App::log` for messages meant for the user. During a run, direct
   printing corrupts the terminal UI and the progress bars.
 

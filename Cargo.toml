@@ -11,7 +11,7 @@
 	[workspace.package]
 		edition = "2024"
 		license = "MIT OR Apache-2.0"
-		version = "0.2.0"
+		version = "0.3.0"
 
 	[workspace.dependencies]
 		axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
@@ -31,6 +31,7 @@
 		egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 		egui_extras = "0.38"
 		fastrand = "2"
+		fontdb = "0.24"
 		futures = "0.3"
 		html-escape = "0.3"
 		image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
@@ -50,6 +51,9 @@
 			"gzip",
 			"http2",
 		] }
+		rust-i18n = "4"
+		sys-locale = "0.3"
+		unicode-width = "0.2"
 		rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 		rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 		rmcp = { version = "3.16", default-features = false, features = [

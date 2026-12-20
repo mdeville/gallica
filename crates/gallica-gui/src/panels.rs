@@ -7,8 +7,9 @@ use egui::{Color32, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use gallica_core::{
     Action, Confirm, DocumentKind, ItemState, ItemStatus, LogLevel, Lookup, Phase, SearchPage,
-    TargetStatus, VariantSpec, format,
+    TargetStatus, VariantSpec, format, lang,
 };
+use rust_i18n::t;
 
 use crate::app::{GuiApp, warn};
 use crate::thumbs::{self, Thumbnail};
@@ -22,12 +23,12 @@ const BLUE: Color32 = Color32::from_rgb(0x3a, 0x7b, 0xd5);
 pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
     egui::Panel::top("menu").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("Search the catalogue…").clicked() {
+            ui.menu_button(t!("File"), |ui| {
+                if ui.button(t!("Search the catalogue…")).clicked() {
                     ui.close();
                     app.gui.search.show();
                 }
-                if ui.button("Open job…").clicked() {
+                if ui.button(t!("Open job…")).clicked() {
                     ui.close();
                     pick_job(app);
                 }
@@ -35,12 +36,14 @@ pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
                 match app.gui.mcp.as_ref().map(|mcp| mcp.url()) {
                     None => {
                         if ui
-                            .button("Start MCP server")
-                            .on_hover_text(format!(
-                                "Lets AI assistants on this machine search and download through \
-                                 this application, on http://{}{}",
-                                app.core.state.settings.mcp_listen(),
-                                gallica_mcp::http::PATH
+                            .button(t!("Start MCP server"))
+                            .on_hover_text(t!(
+                                "Lets AI assistants on this machine search and download through this application, on %{address}",
+                                address = format!(
+                                    "http://{}{}",
+                                    app.core.state.settings.mcp_listen(),
+                                    gallica_mcp::http::PATH
+                                )
                             ))
                             .clicked()
                         {
@@ -49,11 +52,11 @@ pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
                         }
                     }
                     Some(url) => {
-                        if ui.button("Stop MCP server").clicked() {
+                        if ui.button(t!("Stop MCP server")).clicked() {
                             ui.close();
                             app.stop_mcp();
                         }
-                        if ui.button("Copy the MCP address").on_hover_text(&url).clicked() {
+                        if ui.button(t!("Copy the MCP address")).on_hover_text(&url).clicked() {
                             ui.close();
                             ui.ctx().copy_text(url);
                         }
@@ -61,24 +64,44 @@ pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
                 }
                 ui.separator();
                 if let Some(path) = gallica_core::Settings::config_path() {
-                    ui.label(RichText::new(format!("Settings: {}", path.display())).small().weak());
+                    ui.label(
+                        RichText::new(t!("Settings: %{file}", file = path.display()))
+                            .small()
+                            .weak(),
+                    );
                 }
                 ui.separator();
-                if ui.button("Quit").clicked() {
+                if ui.button(t!("Quit")).clicked() {
                     ui.close();
                     app.request_quit();
                 }
             });
-            ui.menu_button("Help", |ui| {
-                if ui.button("Keys and panels").clicked() {
+            ui.menu_button(t!("Language"), |ui| {
+                let setting = app.core.state.settings.language.clone();
+                let system = t!("System (%{name})", name = language_name(app, lang::system()));
+                if ui.radio(setting.is_none(), system).clicked() {
+                    ui.close();
+                    app.set_language(None);
+                }
+                ui.separator();
+                for language in lang::LANGUAGES {
+                    let chosen = setting.as_deref() == Some(language.code);
+                    if ui.radio(chosen, language_name(app, language)).clicked() {
+                        ui.close();
+                        app.set_language(Some(language.code.to_string()));
+                    }
+                }
+            });
+            ui.menu_button(t!("Help"), |ui| {
+                if ui.button(t!("Keys and panels")).clicked() {
                     ui.close();
                     app.gui.show_about = true;
                 }
-                if ui.button("BnF API quotas (web)").clicked() {
+                if ui.button(t!("BnF API quotas (web)")).clicked() {
                     ui.close();
                     ui.ctx().open_url(egui::OpenUrl::new_tab("https://api.bnf.fr/fr/conditions-dutilisation-et-quotas-des-api-gallica"));
                 }
-                if ui.button("Gallica conditions of use (web)").clicked() {
+                if ui.button(t!("Gallica conditions of use (web)")).clicked() {
                     ui.close();
                     ui.ctx().open_url(egui::OpenUrl::new_tab(
                         "https://gallica.bnf.fr/html/und/conditions-dutilisation-des-contenus-de-gallica",
@@ -87,12 +110,14 @@ pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
             });
             if let Some(mcp) = &app.gui.mcp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let open = if mcp.authenticated() { "" } else { ", no token" };
-                    ui.label(RichText::new(format!("MCP server: {}{open}", mcp.url())).small())
-                        .on_hover_text(
-                            "AI assistants reach the tools of this application at this address. \
-                             File > Stop MCP server ends it.",
-                        );
+                    let text = if mcp.authenticated() {
+                        t!("MCP server: %{address}", address = mcp.url())
+                    } else {
+                        t!("MCP server: %{address}, no token", address = mcp.url())
+                    };
+                    ui.label(RichText::new(text).small()).on_hover_text(t!(
+                        "AI assistants reach the tools of this application at this address. File > Stop MCP server ends it."
+                    ));
                     ui.colored_label(GREEN, "●");
                 });
             }
@@ -105,7 +130,7 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
     egui::Panel::top("target").show(ui, |ui| {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label("Target");
+            ui.label(t!("Target"));
             let busy = app.core.state.run.phase.is_active();
             let response = ui.add_enabled(
                 !busy,
@@ -115,7 +140,7 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
             );
             let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui
-                .add_enabled(!busy, egui::Button::new("Resolve"))
+                .add_enabled(!busy, egui::Button::new(t!("Resolve")))
                 .clicked()
                 || submitted)
                 && !app.gui.buffers.target.trim().is_empty()
@@ -125,8 +150,10 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
                 app.dispatch(Action::Resolve);
             }
             if ui
-                .button("🔍 Search…")
-                .on_hover_text("Find documents and periodicals in the catalogue of Gallica")
+                .button(t!("🔍 Search…"))
+                .on_hover_text(t!(
+                    "Find documents and periodicals in the catalogue of Gallica"
+                ))
                 .clicked()
             {
                 app.gui.search.show();
@@ -137,17 +164,17 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
             match &state.target.status {
                 TargetStatus::Idle => {
                     ui.label(
-                        RichText::new("Paste a Gallica URL or an ARK and press Enter.").weak(),
+                        RichText::new(t!("Paste a Gallica URL or an ARK and press Enter.")).weak(),
                     );
                 }
                 TargetStatus::Resolving => {
                     ui.spinner();
-                    ui.label("Resolving…");
+                    ui.label(t!("Resolving…"));
                 }
                 TargetStatus::Resolved => {
                     if let Some(r) = &state.target.resolved {
                         ui.colored_label(GREEN, "✔");
-                        ui.label(RichText::new(r.title().unwrap_or("(no title)")).strong());
+                        ui.label(RichText::new(r.title().unwrap_or(&t!("(no title)"))).strong());
                         ui.label(RichText::new(r.summary()).weak());
                     }
                 }
@@ -168,11 +195,11 @@ pub fn side_panel(app: &mut GuiApp, ui: &mut Ui) {
         .min_size(280.0)
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.heading("Details");
+                ui.heading(t!("Details"));
                 details(app, ui);
                 ui.add_space(8.0);
                 ui.separator();
-                ui.heading("Settings");
+                ui.heading(t!("Settings"));
                 settings(app, ui);
             });
         });
@@ -185,7 +212,7 @@ fn details(app: &GuiApp, ui: &mut Ui) {
             ui.label(r.summary());
         }
         None => {
-            ui.label(RichText::new("No target resolved yet.").weak());
+            ui.label(RichText::new(t!("No target resolved yet.")).weak());
             return;
         }
     }
@@ -193,37 +220,40 @@ fn details(app: &GuiApp, ui: &mut Ui) {
         (_, Phase::Planning) => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Building the plan…");
+                ui.label(t!("Building the plan…"));
             });
         }
         (Some(plan), _) => {
             let e = &plan.estimate;
             egui::Grid::new("estimate").num_columns(2).show(ui, |ui| {
-                ui.label("Items");
+                ui.label(t!("Items"));
                 ui.label(format::count(e.items as u64));
                 ui.end_row();
-                ui.label("Views");
-                ui.label(format!(
-                    "{}{}",
-                    if e.views_known { "" } else { "about " },
+                ui.label(t!("Views"));
+                ui.label(if e.views_known {
                     format::count(e.views)
-                ));
+                } else {
+                    t!("about %{amount}", amount = format::count(e.views)).into_owned()
+                });
                 ui.end_row();
-                ui.label("Requests");
+                ui.label(t!("Requests"));
                 ui.label(format::count(
                     e.metadata_requests + e.image_requests + e.text_requests,
                 ));
                 ui.end_row();
-                ui.label("Size");
-                ui.label(format!("about {}", format::bytes(e.bytes_guess)));
+                ui.label(t!("Size"));
+                ui.label(t!("about %{amount}", amount = format::bytes(e.bytes_guess)));
                 ui.end_row();
-                ui.label("Minimum time");
+                ui.label(t!("Minimum time"));
                 match e.minimum {
                     Some(d) if d.as_secs() > 0 => {
-                        ui.colored_label(YELLOW, format!("{} (BnF quotas)", format::duration(d)));
+                        ui.colored_label(
+                            YELLOW,
+                            t!("%{time} (BnF quotas)", time = format::duration(d)),
+                        );
                     }
                     _ => {
-                        ui.label(RichText::new("no per-minute quota for this variant").weak());
+                        ui.label(RichText::new(t!("no per-minute quota for this variant")).weak());
                     }
                 }
                 ui.end_row();
@@ -242,10 +272,10 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
                 // Years
-                ui.label("Years");
+                ui.label(t!("Years"));
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut app.gui.buffers.years)
-                        .hint_text("all, 1921 or 1921-1925")
+                        .hint_text(t!("all, 1921 or 1921-1925"))
                         .desired_width(160.0),
                 );
                 if r.lost_focus() {
@@ -261,10 +291,10 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
                 ui.end_row();
 
                 // Max issues
-                ui.label("Max issues");
+                ui.label(t!("Max issues"));
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut app.gui.buffers.max_issues)
-                        .hint_text("all")
+                        .hint_text(t!("all"))
                         .desired_width(160.0),
                 );
                 if r.lost_focus() {
@@ -274,7 +304,7 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
                     } else {
                         text.parse::<usize>()
                             .map(Some)
-                            .map_err(|_| "max issues must be a number".to_string())
+                            .map_err(|_| t!("max issues must be a number").into_owned())
                     };
                     match value {
                         Ok(v) => {
@@ -288,7 +318,7 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
                 ui.end_row();
 
                 // Variant
-                ui.label("Images");
+                ui.label(t!("Images"));
                 ui.vertical(|ui| {
                     let current = app.core.state.settings.variant;
                     let mut chosen = Ok(current);
@@ -301,7 +331,7 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
                                 return;
                             }
                             let selected = matches!(current, VariantSpec::Width(_));
-                            let clicked = ui.radio(selected, "width (px)").clicked();
+                            let clicked = ui.radio(selected, t!("width (px)")).clicked();
                             let field = ui.add(
                                 egui::TextEdit::singleline(&mut app.gui.buffers.width)
                                     .desired_width(60.0),
@@ -327,7 +357,7 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
                 ui.end_row();
 
                 // Output dir
-                ui.label("Output");
+                ui.label(t!("Output"));
                 ui.horizontal(|ui| {
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut app.gui.buffers.output_dir)
@@ -342,26 +372,30 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
                             app.dispatch(Action::SetOutputDir(PathBuf::from(text)));
                         }
                     }
-                    if ui.button("…").on_hover_text("Choose a folder").clicked() {
+                    if ui
+                        .button("…")
+                        .on_hover_text(t!("Choose a folder"))
+                        .clicked()
+                    {
                         pick_folder(app);
                     }
                 });
                 ui.end_row();
 
                 // Flags
-                ui.label("Overwrite");
+                ui.label(t!("Overwrite"));
                 let mut overwrite = app.core.state.settings.overwrite;
                 if ui
-                    .checkbox(&mut overwrite, "replace existing files")
+                    .checkbox(&mut overwrite, t!("replace existing files"))
                     .changed()
                 {
                     app.dispatch(Action::SetOverwrite(overwrite));
                 }
                 ui.end_row();
-                ui.label("Save text");
+                ui.label(t!("Save text"));
                 let mut save_text = app.core.state.settings.save_text;
                 if ui
-                    .checkbox(&mut save_text, "also fetch the plain text (6/min)")
+                    .checkbox(&mut save_text, t!("also fetch the plain text (6/min)"))
                     .changed()
                 {
                     app.dispatch(Action::SetSaveText(save_text));
@@ -369,10 +403,10 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
                 ui.end_row();
 
                 // Contact
-                ui.label("Contact");
+                ui.label(t!("Contact"));
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut app.gui.buffers.contact)
-                        .hint_text("you@example.org (required)")
+                        .hint_text(t!("you@example.org (required)"))
                         .desired_width(160.0),
                 );
                 if r.lost_focus() {
@@ -387,7 +421,7 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
     if !app.core.state.settings.has_contact() {
         ui.colored_label(
             RED,
-            "A contact address is required: it is sent to Gallica with every request.",
+            t!("A contact address is required: it is sent to Gallica with every request."),
         );
     }
 }
@@ -396,11 +430,11 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
 pub fn queue_panel(app: &mut GuiApp, ui: &mut Ui) {
     egui::CentralPanel::default().show(ui, |ui| {
         let Some(plan) = app.core.state.plan.clone() else {
-            ui.heading("Queue");
-            ui.label(RichText::new("The plan appears here once a target is resolved.").weak());
+            ui.heading(t!("Queue"));
+            ui.label(RichText::new(t!("The plan appears here once a target is resolved.")).weak());
             return;
         };
-        ui.heading(format!("Queue ({} items)", plan.items.len()));
+        ui.heading(t!("Queue (%{count} items)", count = plan.items.len()));
         let table_height = ui.available_height() * 0.7;
         let row_height = 20.0;
         let mut clicked = None;
@@ -421,7 +455,13 @@ pub fn queue_panel(app: &mut GuiApp, ui: &mut Ui) {
                     .column(Column::exact(70.0))
                     .column(Column::remainder().at_least(120.0))
                     .header(row_height, |mut header| {
-                        for h in ["date", "ark", "views", "state", "progress"] {
+                        for h in [
+                            t!("date"),
+                            "ark".into(),
+                            t!("views"),
+                            t!("state"),
+                            t!("progress"),
+                        ] {
                             header.col(|ui| {
                                 ui.strong(h);
                             });
@@ -543,9 +583,9 @@ pub fn bottom_panel(app: &mut GuiApp, ui: &mut Ui) {
             progress(app, ui);
             ui.separator();
             ui.horizontal(|ui| {
-                ui.heading("Log");
-                ui.toggle_value(&mut app.gui.show_log, "show");
-                if ui.small_button("clear").clicked() {
+                ui.heading(t!("Log"));
+                ui.toggle_value(&mut app.gui.show_log, t!("show"));
+                if ui.small_button(t!("clear")).clicked() {
                     app.log.clear();
                 }
             });
@@ -582,7 +622,7 @@ fn progress(app: &mut GuiApp, ui: &mut Ui) {
     let full_res = state.settings.variant.is_full_resolution();
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(can_start, egui::Button::new("▶ Start"))
+            .add_enabled(can_start, egui::Button::new(t!("▶ Start")))
             .clicked()
         {
             if full_res {
@@ -593,21 +633,21 @@ fn progress(app: &mut GuiApp, ui: &mut Ui) {
         }
         match phase {
             Phase::Running => {
-                if ui.button("⏸ Pause").clicked() {
+                if ui.button(t!("⏸ Pause")).clicked() {
                     app.dispatch(Action::Pause);
                 }
             }
             Phase::Paused => {
-                if ui.button("▶ Resume").clicked() {
+                if ui.button(t!("▶ Resume")).clicked() {
                     app.dispatch(Action::Resume);
                 }
             }
             _ => {
-                let _ = ui.add_enabled(false, egui::Button::new("⏸ Pause"));
+                let _ = ui.add_enabled(false, egui::Button::new(t!("⏸ Pause")));
             }
         }
         if ui
-            .add_enabled(phase.is_active(), egui::Button::new("■ Cancel"))
+            .add_enabled(phase.is_active(), egui::Button::new(t!("■ Cancel")))
             .clicked()
         {
             app.gui.confirm = Some(Confirm::Cancel);
@@ -615,7 +655,7 @@ fn progress(app: &mut GuiApp, ui: &mut Ui) {
         if ui
             .add_enabled(
                 has_failed && !phase.is_active(),
-                egui::Button::new("↻ Retry failed"),
+                egui::Button::new(t!("↻ Retry failed")),
             )
             .clicked()
         {
@@ -636,7 +676,8 @@ fn progress(app: &mut GuiApp, ui: &mut Ui) {
 pub fn dialogs(app: &mut GuiApp, ctx: &egui::Context) {
     if let Some(confirm) = app.gui.confirm {
         let mut answer: Option<bool> = None;
-        egui::Window::new("Confirm")
+        egui::Window::new(t!("Confirm"))
+            .id(egui::Id::unique("confirm"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -645,10 +686,10 @@ pub fn dialogs(app: &mut GuiApp, ctx: &egui::Context) {
                 ui.label(confirm.message());
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Yes").clicked() {
+                    if ui.button(t!("Yes")).clicked() {
                         answer = Some(true);
                     }
-                    if ui.button("No").clicked() {
+                    if ui.button(t!("No")).clicked() {
                         answer = Some(false);
                     }
                 });
@@ -661,14 +702,15 @@ pub fn dialogs(app: &mut GuiApp, ctx: &egui::Context) {
         }
     }
     if app.gui.show_about {
-        egui::Window::new("Gallica downloader")
+        egui::Window::new(t!("Gallica downloader"))
+            .id(egui::Id::unique("about"))
             .collapsible(false)
             .open(&mut app.gui.show_about)
             .show(ctx, |ui| {
-                ui.label("Paste a Gallica URL or ARK, check the plan and its cost in Details, adjust the settings, press Start.");
-                ui.label("Downloads go to <output>/<ark> - <title>/<year>/<date> <ark>/f0001.jpg with a metadata.json per issue.");
-                ui.label("Running the same target again resumes: finished issues are skipped without any request.");
-                ui.label("The BnF quotas are enforced by the client; IIIF images are limited to 15 MB per minute, and to half the master resolution.");
+                ui.label(t!("Paste a Gallica URL or ARK, check the plan and its cost in Details, adjust the settings, press Start."));
+                ui.label(t!("Downloads go to <output>/<ark> - <title>/<year>/<date> <ark>/f0001.jpg with a metadata.json per issue."));
+                ui.label(t!("Running the same target again resumes: finished issues are skipped without any request."));
+                ui.label(t!("The BnF quotas are enforced by the client; IIIF images are limited to 15 MB per minute, and to half the master resolution."));
             });
     }
 }
@@ -684,7 +726,8 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
     let mut search = false;
     let mut turn = None;
     let mut take = None;
-    egui::Window::new("Search Gallica")
+    egui::Window::new(t!("Search Gallica"))
+        .id(egui::Id::unique("search"))
         .open(&mut open)
         .collapsible(false)
         .default_size([760.0, 480.0])
@@ -710,29 +753,34 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
                         field
                     };
                     let form = &mut window.form;
-                    let first = line(ui, "Words", &mut form.text, "anywhere: record and text");
+                    let first = line(
+                        ui,
+                        &t!("Words"),
+                        &mut form.text,
+                        &t!("anywhere: record and text"),
+                    );
                     if std::mem::take(&mut window.focus) {
                         first.request_focus();
                     }
-                    line(ui, "Title", &mut form.title, "");
-                    line(ui, "Author", &mut form.author, "");
-                    ui.label("Kind");
+                    line(ui, &t!("Title"), &mut form.title, "");
+                    line(ui, &t!("Author"), &mut form.author, "");
+                    ui.label(t!("Kind"));
                     egui::ComboBox::from_id_salt("search kind")
-                        .selected_text(form.kind.map_or("any", DocumentKind::name))
+                        .selected_text(form.kind.map_or(t!("any"), DocumentKind::label))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut form.kind, None, "any");
                             for kind in DocumentKind::ALL {
-                                ui.selectable_value(&mut form.kind, Some(kind), kind.name());
+                                ui.selectable_value(&mut form.kind, Some(kind), kind.label());
                             }
                         });
                     ui.end_row();
-                    line(ui, "Years", &mut form.years, "1921 or 1921-1925");
+                    line(ui, &t!("Years"), &mut form.years, &t!("1921 or 1921-1925"));
                 });
             let state = &app.core.state.search;
             ui.horizontal(|ui| {
                 let running = state.catalogue.is_running();
                 search = ui
-                    .add_enabled(!running, egui::Button::new("Search"))
+                    .add_enabled(!running, egui::Button::new(t!("Search")))
                     .clicked()
                     || (submitted && !running);
                 match (&window.error, &state.catalogue) {
@@ -740,11 +788,11 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
                         ui.colored_label(RED, error);
                     }
                     (None, Lookup::Idle) => {
-                        ui.label(RichText::new("All the lines given must match.").weak());
+                        ui.label(RichText::new(t!("All the lines given must match.")).weak());
                     }
                     (None, Lookup::Running) => {
                         ui.spinner();
-                        ui.label("Searching…");
+                        ui.label(t!("Searching…"));
                     }
                     (None, Lookup::Failed(failure)) => {
                         ui.colored_label(RED, format!("✖ {}", failure.message));
@@ -752,26 +800,34 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
                     (None, Lookup::Done(page)) => match page.range() {
                         Some((first, last)) => {
                             ui.label(format!(
-                                "{} results, {first}–{last}",
-                                format::count(page.total.into())
+                                "{}",
+                                t!(
+                                    "%{count} results, %{first}–%{last}",
+                                    count = format::count(page.total.into()),
+                                    first = first,
+                                    last = last
+                                )
                             ));
                             let previous = state.previous_page();
                             let next = state.next_page();
                             if ui
-                                .add_enabled(previous.is_some(), egui::Button::new("◀ Previous"))
+                                .add_enabled(
+                                    previous.is_some(),
+                                    egui::Button::new(t!("◀ Previous")),
+                                )
                                 .clicked()
                             {
                                 turn = previous;
                             }
                             if ui
-                                .add_enabled(next.is_some(), egui::Button::new("Next ▶"))
+                                .add_enabled(next.is_some(), egui::Button::new(t!("Next ▶")))
                                 .clicked()
                             {
                                 turn = next;
                             }
                         }
                         None => {
-                            ui.colored_label(YELLOW, "No result");
+                            ui.colored_label(YELLOW, t!("No result"));
                         }
                     },
                 }
@@ -824,7 +880,14 @@ fn search_results(ui: &mut Ui, page: &SearchPage, busy: bool) -> Option<String> 
                 .column(Column::remainder().at_least(160.0).clip(true))
                 .column(Column::exact(100.0))
                 .header(row_height, |mut header| {
-                    for h in ["#", "date", "type", "ark", "title", ""] {
+                    for h in [
+                        "#".into(),
+                        t!("date"),
+                        t!("type"),
+                        "ark".into(),
+                        t!("title"),
+                        "".into(),
+                    ] {
                         header.col(|ui| {
                             ui.strong(h);
                         });
@@ -848,7 +911,8 @@ fn search_results(ui: &mut Ui, page: &SearchPage, busy: bool) -> Option<String> 
                             ui.label(hit.ark.as_ref().map_or("?", |ark| ark.name()));
                         });
                         row.col(|ui| {
-                            let title = hit.title.as_deref().unwrap_or("(no title)");
+                            let untitled = t!("(no title)");
+                            let title = hit.title.as_deref().unwrap_or(&untitled);
                             let authors = hit.authors.join("; ");
                             let label = ui.label(title);
                             if !authors.is_empty() {
@@ -860,12 +924,12 @@ fn search_results(ui: &mut Ui, page: &SearchPage, busy: bool) -> Option<String> 
                             clicked = ui
                                 .add_enabled(
                                     target.is_some() && !busy,
-                                    egui::Button::new("Use as target").small(),
+                                    egui::Button::new(t!("Use as target")).small(),
                                 )
                                 .on_disabled_hover_text(if busy {
-                                    "A run is in progress"
+                                    t!("A run is in progress")
                                 } else {
-                                    "This result has no ARK"
+                                    t!("This result has no ARK")
                                 })
                                 .clicked();
                         });
@@ -876,6 +940,16 @@ fn search_results(ui: &mut Ui, page: &SearchPage, busy: bool) -> Option<String> 
                 });
         });
     take
+}
+
+/// The name of a language for the menu. Its own, unless the font to write
+/// it is missing.
+fn language_name(app: &GuiApp, language: lang::Language) -> String {
+    if language.sample().is_some() && !app.gui.fonts.has(language) {
+        language.code.to_string()
+    } else {
+        language.name.to_string()
+    }
 }
 
 fn pick_folder(app: &mut GuiApp) {
@@ -895,10 +969,11 @@ fn pick_folder(app: &mut GuiApp) {
 fn pick_job(app: &mut GuiApp) {
     let (tx, rx) = mpsc::channel();
     let start = app.core.state.settings.output_dir.clone();
+    let filter = t!("job file").into_owned();
     app.handle.spawn(async move {
         let picked = rfd::AsyncFileDialog::new()
             .set_directory(&start)
-            .add_filter("job file", &["json"])
+            .add_filter(filter, &["json"])
             .pick_file()
             .await
             .map(|f| f.path().to_path_buf());

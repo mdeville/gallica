@@ -1,7 +1,10 @@
 //! UI-only state: focus, edits, dialogs, scroll positions.
 
+use std::borrow::Cow;
+
 use gallica_core::{Confirm, DocumentKind, LogBuffer, LogEntry, SearchForm};
 use ratatui::widgets::TableState;
+use rust_i18n::t;
 
 /// Which panel has the focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -71,15 +74,15 @@ impl SettingsRow {
     ];
 
     /// Label shown in the panel.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> Cow<'static, str> {
         match self {
-            SettingsRow::Years => "Years",
-            SettingsRow::MaxIssues => "Max issues",
-            SettingsRow::Variant => "Images",
-            SettingsRow::OutputDir => "Output",
-            SettingsRow::Overwrite => "Overwrite",
-            SettingsRow::SaveText => "Save text",
-            SettingsRow::Contact => "Contact",
+            SettingsRow::Years => t!("Years"),
+            SettingsRow::MaxIssues => t!("Max issues"),
+            SettingsRow::Variant => t!("Images"),
+            SettingsRow::OutputDir => t!("Output"),
+            SettingsRow::Overwrite => t!("Overwrite"),
+            SettingsRow::SaveText => t!("Save text"),
+            SettingsRow::Contact => t!("Contact"),
         }
     }
 }
@@ -214,13 +217,13 @@ impl SearchRow {
     ];
 
     /// Label shown in the window.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> Cow<'static, str> {
         match self {
-            SearchRow::Text => "Words",
-            SearchRow::Title => "Title",
-            SearchRow::Author => "Author",
-            SearchRow::Kind => "Kind",
-            SearchRow::Years => "Years",
+            SearchRow::Text => t!("Words"),
+            SearchRow::Title => t!("Title"),
+            SearchRow::Author => t!("Author"),
+            SearchRow::Kind => t!("Kind"),
+            SearchRow::Years => t!("Years"),
         }
     }
 }

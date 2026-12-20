@@ -2,7 +2,11 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// The translations of the messages of this crate, by their English text.
+rust_i18n::i18n!("locales", fallback = "en");
+
 mod app;
+mod fonts;
 mod panels;
 mod state;
 mod thumbs;
@@ -13,7 +17,8 @@ use std::process::ExitCode;
 use clap::Parser;
 use gallica_core::engine::channel;
 use gallica_core::log::{self, LogLayer};
-use gallica_core::{App, Engine, LogBuffer, Settings, Verbosity};
+use gallica_core::{App, Engine, LogBuffer, Settings, Verbosity, lang};
+use rust_i18n::t;
 
 /// Bulk downloader for Gallica, the digital library of the BnF.
 #[derive(Debug, Parser)]
@@ -53,6 +58,11 @@ fn init_log(cli: &Cli) -> LogBuffer {
     buffer
 }
 
+/// Prints an error the way clap does.
+fn fail(message: &str) {
+    eprintln!("{}", t!("error: %{message}", message = message));
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let log = init_log(&cli);
@@ -60,17 +70,18 @@ fn main() -> ExitCode {
     let (settings, saved) = match Settings::load_both(cli.config.as_deref()) {
         Ok(both) => both,
         Err(e) => {
-            eprintln!("error: {e}");
+            fail(&e.to_string());
             return ExitCode::from(2);
         }
     };
+    lang::apply(settings.language.as_deref());
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
     {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("cannot start the async runtime: {e}");
+            fail(&t!("cannot start the async runtime: %{error}", error = e));
             return ExitCode::from(2);
         }
     };
@@ -78,7 +89,7 @@ fn main() -> ExitCode {
     let engine = match Engine::new(&settings, tx, runtime.handle().clone()) {
         Ok(e) => e.with_config_path(cli.config.clone()),
         Err(e) => {
-            eprintln!("error: {e}");
+            fail(&e.to_string());
             return ExitCode::from(2);
         }
     };
@@ -88,7 +99,7 @@ fn main() -> ExitCode {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Gallica downloader")
+            .with_title(t!("Gallica downloader"))
             .with_inner_size([1100.0, 720.0])
             .with_min_inner_size([800.0, 520.0]),
         ..Default::default()
@@ -107,7 +118,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e}");
+            fail(&e.to_string());
             ExitCode::from(1)
         }
     }

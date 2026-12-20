@@ -3,6 +3,7 @@
 mod query;
 mod run;
 
+use rust_i18n::t;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -180,8 +181,10 @@ impl Engine {
             Command::SetUserAgent(user_agent) => match self.client.with_user_agent(&user_agent) {
                 Ok(client) => self.client = client,
                 Err(e) => {
-                    let message = format!("The contact address cannot be sent: {e}");
-                    let _ = self.tx.send(Event::Log(LogLevel::Error, message));
+                    let message = t!("The contact address cannot be sent: %{error}", error = e);
+                    let _ = self
+                        .tx
+                        .send(Event::Log(LogLevel::Error, message.into_owned()));
                 }
             },
             Command::SaveSettings(settings) => self.save(settings),
@@ -254,7 +257,7 @@ impl Engine {
             };
             let _ = tx.send(Event::Log(
                 LogLevel::Warn,
-                format!("Settings not saved: {error}"),
+                t!("Settings not saved: %{error}", error = error).into_owned(),
             ));
         }));
     }
@@ -271,7 +274,11 @@ fn replace(slot: &mut Option<JoinHandle<()>>, task: JoinHandle<()>) {
 fn open_job(path: &std::path::Path) -> Result<Box<JobFile>, String> {
     let job: JobFile = job::read_json(path).map_err(|e| e.to_string())?;
     if job.version != job::JOB_VERSION {
-        return Err(format!("unsupported job file version {}", job.version));
+        return Err(t!(
+            "unsupported job file version %{version}",
+            version = job.version
+        )
+        .into_owned());
     }
     Ok(Box::new(job))
 }
@@ -282,16 +289,19 @@ pub fn is_blocked(e: &SdkError) -> bool {
     e.status() == Some(403)
 }
 
-const BLOCKED: &str = "The BnF refused the request (HTTP 403): access is denied to this client, \
-    which is not a quota (those answer 429 and are waited out). Nothing more can be downloaded \
-    until the BnF allows it.";
+fn blocked() -> String {
+    t!(
+        "The BnF refused the request (HTTP 403): access is denied to this client, which is not a quota (those answer 429 and are waited out). Nothing more can be downloaded until the BnF allows it."
+    )
+    .into_owned()
+}
 
 fn retry_later(wait: Duration) -> String {
-    format!(
-        "The BnF asks to wait {} before any other request. Start again after that: \
-         the download resumes where it stopped.",
-        format::duration(wait)
+    t!(
+        "The BnF asks to wait %{time} before any other request. Start again after that: the download resumes where it stopped.",
+        time = format::duration(wait)
     )
+    .into_owned()
 }
 
 pub(crate) fn failure(e: SdkError) -> Failure {

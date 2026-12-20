@@ -4,12 +4,14 @@
 //! an action and finds the answer in [`Searches`]. Both are independent of
 //! the target, of the plan and of a run in progress.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
 use gallica::Ark;
 use gallica::document::{ContentMatch, ContentSearchResults};
 use gallica::sru::{self, Cql, Relation, SearchRecord, SearchResults};
+use rust_i18n::t;
 
 use crate::format;
 use crate::messages::Failure;
@@ -88,6 +90,22 @@ impl DocumentKind {
         next.checked_sub(1).map(|i| all[i])
     }
 
+    /// Its name in the language of the user, where [`DocumentKind::name`] is
+    /// what the command line and the tools read.
+    pub fn label(self) -> Cow<'static, str> {
+        match self {
+            DocumentKind::Book => t!("book"),
+            DocumentKind::Periodical => t!("periodical"),
+            DocumentKind::Manuscript => t!("manuscript"),
+            DocumentKind::Image => t!("image"),
+            DocumentKind::Map => t!("map"),
+            DocumentKind::Score => t!("score"),
+            DocumentKind::Sound => t!("sound"),
+            DocumentKind::Object => t!("object"),
+            DocumentKind::Video => t!("video"),
+        }
+    }
+
     /// The value of `dc.type` in the catalogue.
     pub fn dc_type(self) -> &'static str {
         match self {
@@ -120,7 +138,12 @@ impl FromStr for DocumentKind {
             .find(|k| s.eq_ignore_ascii_case(k.name()) || s.eq_ignore_ascii_case(k.dc_type()))
             .ok_or_else(|| {
                 let names: Vec<&str> = DocumentKind::ALL.iter().map(|k| k.name()).collect();
-                format!("unknown kind \"{s}\": expected {}", names.join(", "))
+                t!(
+                    "unknown kind \"%{kind}\": expected %{kinds}",
+                    kind = s,
+                    kinds = names.join(", ")
+                )
+                .into_owned()
             })
     }
 }
@@ -212,7 +235,8 @@ impl SearchRequest {
             .reduce(Cql::and)
             .map(|cql| cql.to_string())
             .ok_or_else(|| {
-                "Nothing to search: give words, a title, an author, a kind or years".into()
+                t!("Nothing to search: give words, a title, an author, a kind or years")
+                    .into_owned()
             })
     }
 

@@ -1,5 +1,6 @@
 //! Resolving a target and building its plan.
 
+use rust_i18n::t;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -120,7 +121,7 @@ pub(super) async fn build_plan(
                 .collect();
             if selected.is_empty() {
                 return Err(SdkError::InvalidArgument(
-                    "no year of this periodical is within the selected range".into(),
+                    t!("no year of this periodical is within the selected range").into_owned(),
                 ));
             }
             // With a maximum, the first years may be enough: ask one by one.
@@ -138,8 +139,8 @@ pub(super) async fn build_plan(
                 && let Some((year, list, fetched)) = lists.try_next().await?
             {
                 if fetched {
-                    let message = format!("{year}: {} issues", list.len());
-                    let _ = tx.send(Event::Log(LogLevel::Info, message));
+                    let message = t!("%{year}: %{count} issues", year = year, count = list.len());
+                    let _ = tx.send(Event::Log(LogLevel::Info, message.into_owned()));
                 }
                 for issue in list.iter().take(max - items.len()) {
                     items.push(PlanItem {
@@ -189,10 +190,13 @@ pub(super) async fn search_text(
     let ark = match Resource::parse(search.target.trim()).map_err(failure)? {
         Resource::Document { ark, .. } => ark,
         Resource::Periodical { ark } => {
-            return Err(invalid(format!(
-                "{} is a periodical: the text is searched in one issue at a time",
-                ark.name()
-            )));
+            return Err(invalid(
+                t!(
+                    "%{ark} is a periodical: the text is searched in one issue at a time",
+                    ark = ark.name()
+                )
+                .into_owned(),
+            ));
         }
     };
     let results = client

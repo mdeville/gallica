@@ -12,11 +12,15 @@
 //!
 //! See `docs/SPEC.md` at the repository root.
 
+// The translations of the messages of this crate, by their English text.
+rust_i18n::i18n!("locales", fallback = "en");
+
 pub mod app;
 pub mod engine;
 pub mod files;
 pub mod format;
 pub mod job;
+pub mod lang;
 pub mod layout;
 pub mod log;
 pub mod messages;
@@ -28,6 +32,7 @@ pub mod state;
 
 pub use app::App;
 pub use engine::Engine;
+pub use lang::Language;
 pub use log::{LogBuffer, LogEntry, LogLevel, Verbosity};
 pub use messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
 pub use prompt::Confirm;

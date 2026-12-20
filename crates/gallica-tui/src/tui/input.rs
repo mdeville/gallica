@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use gallica_core::{Action, AppState, Confirm, DocumentKind, Phase, VariantSpec, format};
+use gallica_core::{Action, AppState, Confirm, DocumentKind, Phase, VariantSpec, format, lang};
+
+use rust_i18n::t;
 
 use super::state::{Edit, Field, Focus, SearchRow, SettingsRow, UiState};
 
@@ -54,6 +56,14 @@ pub fn handle_key(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action
             return vec![];
         }
         KeyCode::Char('r') => return vec![Action::RetryFailed],
+        KeyCode::Char('L') => {
+            // The next language, in the order of the list.
+            let languages = lang::LANGUAGES;
+            let current = lang::current();
+            let at = languages.iter().position(|l| *l == current).unwrap_or(0);
+            let next = languages[(at + 1) % languages.len()];
+            return vec![Action::SetLanguage(Some(next.code.to_string()))];
+        }
         KeyCode::Char('/') => {
             ui.search.open = true;
             ui.search.error = None;
@@ -325,8 +335,10 @@ fn handle_search(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action>
                     .and_then(|p| p.hits.get(current));
                 match hit.and_then(|hit| hit.target()) {
                     Some(_) if app.run.phase.is_active() => {
-                        search.error =
-                            Some("A run is in progress: cancel it to take another target".into());
+                        search.error = Some(
+                            t!("A run is in progress: cancel it to take another target")
+                                .into_owned(),
+                        );
                         vec![]
                     }
                     Some(target) => {
@@ -335,7 +347,7 @@ fn handle_search(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action>
                         vec![Action::SetInput(target), Action::Resolve]
                     }
                     None => {
-                        search.error = Some("This result has no ARK to download".into());
+                        search.error = Some(t!("This result has no ARK to download").into_owned());
                         vec![]
                     }
                 }

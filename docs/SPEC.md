@@ -33,7 +33,7 @@ resume later. The same workflow is offered in three ways:
 - **Shared:** `tokio` runtime, `config` to load
   settings (file and environment) and `toml` to save them, `serde_json` for
   job files, `directories` for platform config paths, `tracing` for every
-  log line (see 4.7), `tokio-util` for cancellation tokens.
+  log line (see 4.8), `tokio-util` for cancellation tokens.
 
 What is shared is not widgets, which cannot be, but everything that decides
 what a widget shows: the state, the actions, the engine, the formatting.
@@ -170,6 +170,7 @@ force: saving writes the file's plus the changes made in the UI, never the
 values of the environment, of the flags or of an opened job.
 
 ```toml
+language = "fr"                      # of the messages; the one of the system when absent
 contact = "you@example.org"          # appended to the User-Agent; required before a run
 output_dir = "~/Gallica"
 variant = "highres"                   # highres | medres | width:<px> | full
@@ -182,7 +183,37 @@ iiif_images_per_minute = 100
 iiif_bytes_per_minute = 15000000
 ```
 
-### 4.4 Planning
+### 4.4 Languages
+
+Messages are written in English in the code, inside `t!` of `rust-i18n`, and
+`locales/<code>.yml` in each of `gallica-core`, `gallica-tui` and
+`gallica-gui` gives them in the other languages, one `"message": "translation"`
+per line, by their English text. A message without translation shows in
+English, so English has no file. `gallica_core::lang` lists the languages
+(English, Chinese, Hindi, Spanish, French, Portuguese, Russian, Indonesian,
+German: the most spoken ones that both interfaces can draw, which leaves out
+Arabic and Urdu, since egui does not lay text out from right to left), finds
+the one of the system, and sets the one of the process: `language` of the
+settings, else the system's. `Action::SetLanguage` stores the setting; the
+front end then calls `lang::apply`, since the language is global to the
+process and `App::update` changes nothing outside the state.
+
+Not translated: the `--help` of clap, the diagnostics of `tracing`, the
+errors of the SDK, and the descriptions and field names of the MCP tools.
+Words read back by the programs stay as they are: the variants (`highres`),
+the kinds of `--kind`, the keys.
+
+A test in each crate (`lang::check_translations`) reads the messages out of
+the sources and fails when a file misses one, keeps one that is gone, or
+changes its `%{variables}`. Tests leave the language alone, so that they can
+compare English text; the one that draws the terminal UI in every language
+has a test binary of its own.
+
+The GUI draws Chinese and Hindi with a font of the system (`fonts.rs`, by
+family name through `fontdb`), added after egui's own. Without one, the log
+says which fonts would do.
+
+### 4.5 Planning
 
 1. Resolve the input with `Resource::parse` and fetch what describes it:
    `issue_years` for a periodical, `oai_record` + `pagination` for a document.
@@ -200,7 +231,7 @@ iiif_bytes_per_minute = 15000000
    per minute shared by everything. The UI shows it before Start and asks for
    confirmation when the variant is `full`, the largest IIIF image.
 
-### 4.5 Run
+### 4.6 Run
 
 Items are processed sequentially (the quotas make parallel issues pointless);
 views inside an item are fetched with the SDK's bounded concurrency. The
@@ -226,7 +257,7 @@ log line, and the run stops, since every further request would fail the same
 way. So do a full disk, a folder that cannot be written and a `Retry-After`
 longer than 15 minutes.
 
-### 4.6 Output layout
+### 4.7 Output layout
 
 ```
 <output_dir>/
@@ -246,7 +277,7 @@ most 80 characters). A `job.json` at the root of each target directory stores
 the plan and settings of the last run so `OpenJob` can restore it, without the
 contact address, the quotas and the base URL.
 
-### 4.7 Logging
+### 4.8 Logging
 
 Everything is logged through `tracing`. `App::log` emits the messages meant
 for the user (resolution, plan, failures, run summary) with the `gallica_app`
@@ -284,7 +315,7 @@ Both front ends show the same six panels, fed from the same `AppState`:
 | Settings | year range, max issues, variant, output dir, overwrite, save text, contact | Set* |
 | Queue | table: date, ark, label, views done/total, status, per-item bar; selection shows the item's error | RetryFailed |
 | Progress | overall bar, items and views done, bytes, rate, ETA, quota waits, phase | Start, Pause, Resume, Cancel |
-| Log | last N log lines with level (see 4.7) | clear (front end only) |
+| Log | last N log lines with level (see 4.8) | clear (front end only) |
 
 ### 5.1 Terminal layout (minimum 80×24)
 
@@ -379,7 +410,7 @@ All subcommands read `config.toml` and the `GALLICA_*` variables; `--contact`
 is required if neither sets one. `download` refuses full resolution without `--yes` after printing the
 estimate. Exit codes: 0 success, 1 some items failed, 2 bad arguments,
 3 blocked by Gallica (challenge or 403). `-v` and `--debug` raise the log
-level (see 4.7).
+level (see 4.8).
 
 `mcp` serves the Model Context Protocol (the `rmcp` crate) with the tools
 `search`, `search_text`, `info`, `plan` and `download`. They drive one `App` and one `Engine` for the

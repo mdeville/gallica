@@ -12,7 +12,7 @@ pub async fn run(cli: &Cli, args: &McpArgs) -> u8 {
     match serve(cli, args).await {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("error: {e}");
+            crate::fail(&e);
             EXIT_USAGE
         }
     }

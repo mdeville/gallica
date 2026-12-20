@@ -62,6 +62,14 @@ saved. A quota left out keeps the BnF's figure, so
 `GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE=10` changes that one only;
 `unlimited` lifts a limit.
 
+The applications speak English, Chinese (简体中文), Hindi, Spanish, French,
+Portuguese, Russian, Indonesian and German. They take the language of the
+system; `--lang fr`, `language = "fr"` in the settings or `GALLICA_LANGUAGE`
+name another, as do the Language menu of the GUI and `L` in the terminal UI.
+The help of the command line (`--help`), the diagnostics of `-v` and what the
+MCP tools describe stay in English. For Chinese and Hindi the GUI borrows a
+font from the system.
+
 ### For AI assistants
 
 `gallica mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)

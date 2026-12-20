@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 use gallica_core::search::DEFAULT_LIMIT;
-use gallica_core::{DocumentKind, Settings, VariantSpec, Verbosity, format};
+use gallica_core::{DocumentKind, Settings, VariantSpec, Verbosity, format, lang};
+use rust_i18n::t;
 
 /// Bulk downloader for Gallica, the digital library of the BnF.
 #[derive(Debug, Parser)]
@@ -73,6 +74,11 @@ pub struct Overrides {
     #[arg(long, global = true)]
     pub save_text: bool,
 
+    /// Language of the messages: en, zh-CN, hi, es, fr, pt, ru, id or de. The
+    /// one of the system by default.
+    #[arg(long, global = true, value_name = "CODE", value_parser = parse_language)]
+    pub lang: Option<String>,
+
     /// Do not ask for confirmation (needed for the `full` variant).
     #[arg(long, short = 'y', global = true)]
     pub yes: bool,
@@ -113,6 +119,9 @@ impl Overrides {
         }
         if self.save_text {
             settings.save_text = true;
+        }
+        if let Some(code) = &self.lang {
+            settings.language = Some(code.clone());
         }
         if let Some(u) = &self.base_url {
             settings.base_url = Some(u.clone());
@@ -222,7 +231,22 @@ pub struct McpArgs {
 }
 
 fn parse_years(s: &str) -> Result<(u16, u16), String> {
-    format::parse_years(s)?.ok_or_else(|| "expected a year or a range of years".into())
+    format::parse_years(s)?.ok_or_else(|| t!("expected a year or a range of years").into_owned())
+}
+
+fn parse_language(s: &str) -> Result<String, String> {
+    match lang::find(s) {
+        Some(language) => Ok(language.code.to_string()),
+        None => {
+            let codes: Vec<&str> = lang::LANGUAGES.iter().map(|l| l.code).collect();
+            Err(t!(
+                "unknown language \"%{code}\": expected %{codes}",
+                code = s,
+                codes = codes.join(", ")
+            )
+            .into_owned())
+        }
+    }
 }
 
 /// Loads the settings file and applies the environment and the overrides.
@@ -231,6 +255,11 @@ pub fn load_settings(cli: &Cli) -> Result<(Settings, Settings), String> {
     let (mut settings, saved) =
         Settings::load_both(cli.config.as_deref()).map_err(|e| e.to_string())?;
     cli.overrides.apply(&mut settings);
+    // Without one, the language stays the one the program started with: the
+    // one of the system.
+    if settings.language.is_some() {
+        lang::apply(settings.language.as_deref());
+    }
     Ok((settings, saved))
 }
 

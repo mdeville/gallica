@@ -1,5 +1,6 @@
 //! GUI-only state: text buffers, selection, dialogs.
 
+use rust_i18n::t;
 use std::path::PathBuf;
 use std::sync::mpsc;
 
@@ -59,7 +60,7 @@ impl Buffers {
                     _ => DEFAULT_WIDTH,
                 };
                 self.width = width.to_string();
-                Err(format!("invalid width {text:?}"))
+                Err(t!("invalid width %{text}", text = format!("{text:?}")).into_owned())
             }
         }
     }
@@ -99,6 +100,11 @@ pub struct GuiState {
     pub show_about: bool,
     /// The search window.
     pub search: SearchWindow,
+    /// A language chosen in the menu, whose font is to load before the next
+    /// frame.
+    pub language: Option<gallica_core::Language>,
+    /// The fonts of the system taken for the languages that need one.
+    pub fonts: crate::fonts::Fonts,
     /// The MCP server, while it runs.
     pub mcp: Option<gallica_mcp::http::Running>,
     /// Log panel expanded.

@@ -2,6 +2,9 @@
 //! `search`, `search-text`), the
 //! MCP server (`mcp`) and the terminal UI (`tui`).
 
+// The translations of the messages of this crate, by their English text.
+rust_i18n::i18n!("locales", fallback = "en");
+
 pub mod cli;
 pub mod headless;
 pub mod mcp;
@@ -13,6 +16,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use gallica_core::log::{self, LogLayer};
 use gallica_core::{LogBuffer, SearchRequest, TextSearchRequest};
+use rust_i18n::t;
 
 use cli::{Cli, Command};
 
@@ -22,6 +26,18 @@ pub const EXIT_PARTIAL: u8 = 1;
 pub const EXIT_USAGE: u8 = 2;
 /// Exit code when Gallica refuses automated access.
 pub const EXIT_BLOCKED: u8 = 3;
+
+/// Prints an error the way clap does.
+pub(crate) fn fail(message: &str) {
+    eprintln!("{}", t!("error: %{message}", message = message));
+}
+
+/// `text` followed by blanks up to `width` columns of the terminal, where
+/// a Chinese character takes two.
+pub(crate) fn pad(text: &str, width: usize) -> String {
+    let blanks = width.saturating_sub(unicode_width::UnicodeWidthStr::width(text));
+    format!("{text}{}", " ".repeat(blanks))
+}
 
 /// Parses the arguments and runs.
 pub fn main_with<I, T>(args: I) -> ExitCode
@@ -46,7 +62,7 @@ where
     {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("cannot start the async runtime: {e}");
+            fail(&t!("cannot start the async runtime: %{error}", error = e));
             return ExitCode::from(EXIT_USAGE);
         }
     };
@@ -129,4 +145,25 @@ where
         None => runtime.block_on(tui::run(&cli, buffer, None)),
     };
     ExitCode::from(code)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The messages of the commands and of the terminal UI are translated in
+    /// every language.
+    #[test]
+    fn the_translations_are_complete() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let problems = gallica_core::lang::check_translations(dir, |code, text| {
+            crate::_rust_i18n_try_translate(code, text).map(|t| t.into_owned())
+        });
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn pads_to_columns() {
+        assert_eq!(crate::pad("Date", 6), "Date  ");
+        assert_eq!(crate::pad("日期", 6), "日期  ");
+        assert_eq!(crate::pad("Périodique", 4), "Périodique");
+    }
 }

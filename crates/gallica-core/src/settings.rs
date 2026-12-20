@@ -1,5 +1,6 @@
 //! Persistent settings.
 
+use rust_i18n::t;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -74,6 +75,9 @@ pub struct Settings {
     pub min_request_interval_ms: Option<u64>,
     /// Gallica base URL override (tests, mirrors).
     pub base_url: Option<String>,
+    /// Language of the messages, a code of [`crate::lang::LANGUAGES`]. The
+    /// one of the system when absent.
+    pub language: Option<String>,
     /// Address the MCP server listens on when an application starts it,
     /// [`DEFAULT_MCP_LISTEN`] when absent.
     pub mcp_listen: Option<SocketAddr>,
@@ -93,6 +97,7 @@ impl Default for Settings {
             quotas: None,
             min_request_interval_ms: None,
             base_url: None,
+            language: None,
             mcp_listen: None,
         }
     }
@@ -210,6 +215,7 @@ impl Settings {
             quotas: None,
             min_request_interval_ms: None,
             base_url: None,
+            language: None,
             mcp_listen: None,
             ..self.clone()
         }
@@ -222,6 +228,7 @@ impl Settings {
             quotas: self.quotas.take(),
             min_request_interval_ms: self.min_request_interval_ms,
             base_url: self.base_url.take(),
+            language: self.language.take(),
             mcp_listen: self.mcp_listen,
             ..job
         };
@@ -314,16 +321,19 @@ impl VariantSpec {
     /// Human description.
     pub fn description(self) -> String {
         match self {
-            VariantSpec::HighRes => "highres preview, fits 1024×1536 px, 50/min".into(),
-            VariantSpec::MedRes => "medres preview, fits 512×768 px, 50/min".into(),
-            VariantSpec::LowRes => "lowres preview, fits 256×384 px, 50/min".into(),
-            VariantSpec::Thumbnail => "thumbnail, fits 128×192 px, 50/min".into(),
-            VariantSpec::Width(w) if w > MAX_DIMENSION => {
-                format!("IIIF {MAX_DIMENSION} px wide (the most served, not {w}), 15 MB/min")
-            }
-            VariantSpec::Width(w) => format!("IIIF {w} px wide, 15 MB/min"),
-            VariantSpec::Full => "largest IIIF image, half the master, 15 MB/min".into(),
+            VariantSpec::HighRes => t!("highres preview, fits 1024×1536 px, 50/min"),
+            VariantSpec::MedRes => t!("medres preview, fits 512×768 px, 50/min"),
+            VariantSpec::LowRes => t!("lowres preview, fits 256×384 px, 50/min"),
+            VariantSpec::Thumbnail => t!("thumbnail, fits 128×192 px, 50/min"),
+            VariantSpec::Width(w) if w > MAX_DIMENSION => t!(
+                "IIIF %{max} px wide (the most served, not %{asked}), 15 MB/min",
+                max = MAX_DIMENSION,
+                asked = w
+            ),
+            VariantSpec::Width(w) => t!("IIIF %{width} px wide, 15 MB/min", width = w),
+            VariantSpec::Full => t!("largest IIIF image, half the master, 15 MB/min"),
         }
+        .into_owned()
     }
 }
 
@@ -361,10 +371,14 @@ impl FromStr for VariantSpec {
                     .ok()
                     .filter(|w| *w > 0)
                     .map(VariantSpec::Width)
-                    .ok_or_else(|| format!("invalid width in {s:?}")),
-                None => Err(format!(
-                    "unknown variant {s:?}: expected highres, medres, lowres, thumbnail, width:<px> or full"
-                )),
+                    .ok_or_else(|| {
+                        t!("invalid width in %{text}", text = format!("{s:?}")).into_owned()
+                    }),
+                None => Err(t!(
+                    "unknown variant %{text}: expected highres, medres, lowres, thumbnail, width:<px> or full",
+                    text = format!("{s:?}")
+                )
+                .into_owned()),
             },
         }
     }

@@ -47,6 +47,9 @@ pub enum Action {
     SetSaveText(bool),
     /// Contact address for the User-Agent.
     SetContact(String),
+    /// Language of the messages, by its code; `None` is the one of the
+    /// system. The front end then applies it, see [`crate::lang::apply`].
+    SetLanguage(Option<String>),
     /// Build (or rebuild) the plan.
     BuildPlan,
     /// Start the run.
