@@ -8,6 +8,7 @@ use gallica::{Ark, QuotaClass};
 use serde::{Deserialize, Serialize};
 
 use crate::format;
+use crate::search::Searches;
 use crate::settings::Settings;
 
 /// Index of an item in the plan.
@@ -24,6 +25,8 @@ pub struct AppState {
     pub plan: Option<Arc<Plan>>,
     /// The current or last run.
     pub run: Run,
+    /// The searches, which go on beside the rest.
+    pub search: Searches,
     /// Set once the user asked to quit.
     pub quit: bool,
 }

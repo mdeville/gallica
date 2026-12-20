@@ -147,6 +147,35 @@ pub enum Command {
         /// Gallica URL or ARK to start with.
         target: Option<String>,
     },
+    /// Serve the Model Context Protocol for AI assistants: on standard input
+    /// and output, or over HTTP with --listen. The other options are the
+    /// defaults of its tools.
+    Mcp(McpArgs),
+}
+
+/// Environment variable holding the bearer token of the HTTP server.
+pub const MCP_TOKEN_ENV: &str = "GALLICA_MCP_TOKEN";
+
+/// How the MCP server is reached.
+#[derive(Debug, Clone, Default, Args)]
+pub struct McpArgs {
+    /// Serve over HTTP on this address, at /mcp, instead of standard input
+    /// and output, e.g. 127.0.0.1:8080. Clients must send the bearer token
+    /// of GALLICA_MCP_TOKEN or --token-file; without either, the server is
+    /// open to whoever reaches it. The traffic is not encrypted: put a TLS
+    /// reverse proxy in front for anything but the local machine.
+    #[arg(long, value_name = "ADDR")]
+    pub listen: Option<std::net::SocketAddr>,
+
+    /// File holding the bearer token, instead of GALLICA_MCP_TOKEN.
+    #[arg(long, value_name = "FILE", requires = "listen")]
+    pub token_file: Option<PathBuf>,
+
+    /// Host name clients reach the HTTP server under, e.g. the one of the
+    /// reverse proxy. May be repeated. Only local names are accepted
+    /// otherwise.
+    #[arg(long, value_name = "HOST", requires = "listen")]
+    pub allowed_host: Vec<String>,
 }
 
 fn parse_years(s: &str) -> Result<(u16, u16), String> {

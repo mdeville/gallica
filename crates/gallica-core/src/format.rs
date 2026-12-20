@@ -81,7 +81,7 @@ pub fn parse_years(s: &str) -> Result<Option<(u16, u16)>, String> {
 pub fn clock(at: SystemTime) -> String {
     match jiff::Timestamp::try_from(at) {
         Ok(t) => t
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .strftime("%H:%M:%S")
             .to_string(),
         Err(_) => "--:--:--".into(),

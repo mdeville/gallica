@@ -13,6 +13,8 @@ Tools come from the Nix dev shell. Outside it (no direnv), prefix commands with
 - `just fmt`: format the Rust and Nix files.
 - `just test -p gallica-core pause`: arguments go to `cargo test --workspace`.
 - `just tui info <ark>`, `just gui`: run the applications. These contact the real BnF servers.
+- `just mcp`: run the MCP server on stdin and stdout, or over HTTP with `--listen` and
+  `GALLICA_MCP_TOKEN`. Its tools contact the real BnF servers.
 
 `just release` publishes a GitHub release. Never run it unless asked;
 `just release-dry-run` only builds.

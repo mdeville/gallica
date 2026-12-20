@@ -1,8 +1,9 @@
-//! The `gallica` binary: headless commands (`info`, `plan`, `download`) and
-//! the terminal UI (`tui`).
+//! The `gallica` binary: headless commands (`info`, `plan`, `download`), the
+//! MCP server (`mcp`) and the terminal UI (`tui`).
 
 pub mod cli;
 pub mod headless;
+pub mod mcp;
 pub mod tui;
 
 use std::ffi::OsString;
@@ -56,6 +57,9 @@ where
     let buffer = LogBuffer::new();
     if headless {
         log::init(cli.verbosity(), vec![printer.layer().boxed()]);
+    } else if matches!(cli.command, Some(Command::Mcp(_))) {
+        // Standard output may carry the protocol.
+        log::init(cli.verbosity(), vec![LogLayer::stderr().boxed()]);
     } else {
         let mut outputs = vec![buffer.layer().boxed()];
         let path = log::create_file("gallica").map(|(path, file)| {
@@ -80,6 +84,7 @@ where
             headless::Mode::Download,
             &target,
         )),
+        Some(Command::Mcp(args)) => runtime.block_on(mcp::run(&cli, &args)),
         Some(Command::Tui { target }) => runtime.block_on(tui::run(&cli, buffer, target)),
         None => runtime.block_on(tui::run(&cli, buffer, None)),
     };

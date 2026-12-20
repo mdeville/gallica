@@ -662,12 +662,9 @@ fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     let date = jiff::fmt::rfc2822::DateTimeParser::new()
         .parse_timestamp(value)
         .ok()?;
+    let date = SystemTime::try_from(date).ok()?;
     // A date in the past: the wait is over.
-    Some(
-        SystemTime::from(date)
-            .duration_since(now)
-            .unwrap_or_default(),
-    )
+    Some(date.duration_since(now).unwrap_or_default())
 }
 
 #[cfg(test)]

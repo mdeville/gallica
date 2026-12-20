@@ -14,7 +14,7 @@ The project is built in layers:
 
 | Binary | Crate | What it is |
 |---|---|---|
-| `gallica` | `crates/gallica-tui` | headless commands (`info`, `plan`, `download`) and the terminal UI (`tui`, also the default) |
+| `gallica` | `crates/gallica-tui` | headless commands (`info`, `plan`, `download`), the MCP server (`mcp`) and the terminal UI (`tui`, also the default) |
 | `gallica-gui` | `crates/gallica-gui` | the desktop GUI (egui/eframe) |
 
 Both are thin front ends over `crates/gallica-core`, the UI-agnostic
@@ -51,6 +51,47 @@ environment variables override the file, e.g. `GALLICA_CONTACT=you@example.org`
 saved. A quota left out keeps the BnF's figure, so
 `GALLICA_QUOTAS__DOCUMENT_TEXTS_PER_MINUTE=10` changes that one only;
 `unlimited` lifts a limit.
+
+### For AI assistants
+
+`gallica mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
+server. Its tools are `search` (the catalogue: words, title, author, kind of
+document, years, or a CQL query), `search_text` (the text of one document) and
+the headless commands: `info`, `plan` and `download`, which reports progress,
+stops when the request is cancelled and resumes like the command does. The settings and flags of the command line are the defaults
+of the tools, which can choose the years, the number of issues and the image
+variant for one call. Calls run one at a time against the same quotas, whatever
+the number of clients.
+
+Without options it serves one client on standard input and output, for a client
+that starts servers from a command:
+
+```json
+{ "mcpServers": { "gallica": { "command": "gallica", "args": ["mcp", "--contact", "you@example.org"] } } }
+```
+
+With `--listen` it serves over HTTP (the Streamable HTTP transport) at `/mcp`,
+for clients on other machines. With a bearer token of 16 characters at least in
+`GALLICA_MCP_TOKEN` or in `--token-file`, every request must carry it. Without
+one the server starts all the same, says so, and answers whoever reaches it:
+set a token for anything but a trial on the local machine.
+
+```sh
+export GALLICA_MCP_TOKEN="$(openssl rand -hex 32)"
+gallica mcp --listen 127.0.0.1:8080 --allowed-host gallica.example.org \
+    --contact you@example.org --out /srv/gallica
+```
+
+```json
+{ "mcpServers": { "gallica": { "type": "http", "url": "https://gallica.example.org/mcp",
+    "headers": { "Authorization": "Bearer <token>" } } } }
+```
+
+The server speaks plain HTTP: put a reverse proxy with TLS in front of it
+before it is reached from another machine, or the token travels in clear.
+`--allowed-host` names the host clients use (the one of the proxy); requests
+for any other name than a local one are refused. Over HTTP the files go to the
+output folder of the server, which the clients cannot change.
 
 ## The SDK
 

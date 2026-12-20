@@ -112,7 +112,7 @@ pub enum Action {
     SetYears(Option<RangeInclusive<u16>>), SetMaxIssues(Option<usize>),
     SetVariant(ImageVariant), SetOutputDir(PathBuf), SetOverwrite(bool), SetSaveText(bool),
     BuildPlan, Start, Pause, Resume, Cancel, RetryFailed,
-    OpenJob(PathBuf), Quit,
+    OpenJob(PathBuf), Search(SearchRequest), SearchText(TextSearchRequest), Quit,
 }
 
 pub enum Event {
@@ -124,12 +124,32 @@ pub enum Event {
     Log(LogLevel, String),
     Blocked(String), RunFailed(String),
     RunFinished { failed: u32, cancelled: bool },
+    Searched { request: RequestId, result: Result<SearchPage, Failure> },
+    TextSearched { request: RequestId, result: Result<TextMatches, Failure> },
 }
 ```
 
 Resolving, planning and opening a job carry a number. Only the answer to the
 latest one counts: `App` ignores the others, and the engine stops working on
 them.
+
+Searching (`search.rs`) goes on beside the rest: it is allowed during a run,
+and neither kind of search touches the target or the plan. Each kind has its
+own numbering and its own task in the engine, so that a search does not make a
+resolution out of date, and the answers land in `AppState::search` as a
+`Lookup` (idle, running, done, failed).
+
+- `Action::Search` asks the catalogue (SRU) for one page of results. A
+  `SearchRequest` holds words, title, author, kind of document and years, all
+  of which must hold, or a CQL query sent as it is; `SearchRequest::cql` builds
+  the query, and a request with nothing to search is refused without a
+  request. `SearchPage::next` is the position to ask for the following page.
+- `Action::SearchText` searches the text of one document (`ContentSearch`):
+  the pages that match with an excerpt or, given a view, the place of the
+  words on its image. A periodical is refused: its text is searched issue by
+  issue.
+
+No front end draws the searches yet, except the MCP server.
 
 ### 4.3 Settings
 
@@ -239,6 +259,7 @@ holds the pieces each front end assembles:
 | Front end | Outputs |
 |-----------|---------|
 | headless commands | stderr, printed above the progress bars |
+| MCP server | stderr (stdout may carry the protocol) |
 | terminal UI | log panel, `gallica.log` |
 | desktop GUI | log panel, stderr, `gallica-gui.log` |
 
@@ -310,6 +331,8 @@ gallica plan <target> [--years A-B] [--max-issues N] [--variant V]
 gallica download <target> --out DIR [same flags] [--yes] [--save-text]
                                                run with indicatif progress bars
 gallica tui [<target>]                         the terminal UI
+gallica mcp [--listen ADDR] [--token-file F] [--allowed-host H]
+                                               MCP server on stdin and stdout, or HTTP
 ```
 
 All subcommands read `config.toml` and the `GALLICA_*` variables; `--contact`
@@ -317,6 +340,28 @@ is required if neither sets one. `download` refuses full resolution without `--y
 estimate. Exit codes: 0 success, 1 some items failed, 2 bad arguments,
 3 blocked by Gallica (challenge or 403). `-v` and `--debug` raise the log
 level (see 4.7).
+
+`mcp` serves the Model Context Protocol (the `rmcp` crate) with the tools
+`search`, `search_text`, `info`, `plan` and `download`. They drive one `App` and one `Engine` for the
+whole session, one call at a time, so that every call counts against the same
+quotas. The settings in force at start are the defaults of each call; what a
+call changes is neither kept for the next nor saved. `info` does not build the
+plan. `download` returns when the run is over, sends progress notifications to
+a client that asked for them, cancels the run when the request is cancelled,
+and wants `confirm_full` (or `--yes` at start) for full resolution. Failures
+are tool errors; one that comes from a 403 says not to retry.
+
+With `--listen` the server is reached over HTTP at `/mcp` (Streamable HTTP,
+served by axum) instead of the standard streams. An axum layer refuses with 401
+any request without `Authorization: Bearer <token>`; the token comes from
+`GALLICA_MCP_TOKEN` or `--token-file`, never from the arguments, which other
+users of the machine can read. The token is optional: without one the server
+warns at start and answers every request; a token that is given but too short
+still stops it. The
+`Host` of a request must be a local name or one given with `--allowed-host`
+(protection against DNS rebinding). All the sessions share the one `App` and
+`Engine`. Clients over HTTP cannot set `output_dir`. TLS is left to a reverse
+proxy.
 
 ## 7. Testing
 

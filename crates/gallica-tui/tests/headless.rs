@@ -1,57 +1,13 @@
 //! Runs the headless commands in-process against a mock Gallica.
 
-use std::path::Path;
+mod common;
+
 use std::process::ExitCode;
 
-use wiremock::matchers::{method, path, path_regex, query_param};
+use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn fixture(name: &str) -> String {
-    // Tests start in the crate's folder, with cargo and with nix alike.
-    let root = Path::new("../gallica/tests/fixtures/real");
-    std::fs::read_to_string(root.join(name)).unwrap()
-}
-
-fn xml(name: &str) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_raw(fixture(name), "text/xml; charset=UTF-8")
-}
-
-async fn mock_gallica() -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/date/periodique/gallica/1.0.0/Issues"))
-        .and(query_param("date", "1921"))
-        .respond_with(xml("issues_1921.xml"))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/date/periodique/gallica/1.0.0/Issues"))
-        .and(query_param("date", "1905"))
-        .respond_with(xml("issues_1921.xml"))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/date/periodique/gallica/1.0.0/Issues"))
-        .respond_with(xml("issues_years.xml"))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/document/oaidc/gallica/1.0.0/OAIRecord"))
-        .respond_with(xml("oairecord.xml"))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/document/pagination/gallica/1.0.0/Pagination"))
-        .respond_with(xml("pagination.xml"))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path_regex(r"\.highres$"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(vec![0xFFu8; 100], "image/jpeg"))
-        .mount(&server)
-        .await;
-    server
-}
+use common::{mock_gallica, xml};
 
 fn run<S: Into<std::ffi::OsString> + Clone>(args: &[S]) -> ExitCode {
     let mut full: Vec<std::ffi::OsString> = vec!["gallica".into()];

@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::log::{self, LogLevel};
-use crate::messages::{Action, Command, Event, ItemOutcome, RequestId};
+use crate::messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
 use crate::plan;
+use crate::search::Lookup;
 use crate::settings::Settings;
 use crate::state::{
     AppState, ItemId, ItemState, ItemStatus, Phase, Plan, Progress, Run, TargetStatus,
@@ -22,6 +23,11 @@ pub struct App {
     saved: Settings,
     /// The latest request to the engine.
     request: RequestId,
+    /// The latest catalogue search, which does not make the request above
+    /// out of date.
+    search_request: RequestId,
+    /// The latest search in a text, likewise.
+    text_request: RequestId,
 }
 
 impl App {
@@ -40,6 +46,8 @@ impl App {
             },
             saved,
             request: 0,
+            search_request: 0,
+            text_request: 0,
         }
     }
 
@@ -174,6 +182,42 @@ impl App {
                 }
                 let request = self.next_request();
                 vec![Command::OpenJob { request, path }]
+            }
+            Action::Search(search) => {
+                self.search_request += 1;
+                s.search.request = Some(search.clone());
+                if let Err(message) = search.cql() {
+                    return self.search_failed(message);
+                }
+                s.search.catalogue = Lookup::Running;
+                vec![Command::Search {
+                    request: self.search_request,
+                    search,
+                }]
+            }
+            Action::SearchText(search) => {
+                self.text_request += 1;
+                s.search.text_request = Some(search.clone());
+                let missing = if search.target.trim().is_empty() {
+                    Some("Give the document to search: a Gallica URL or an ARK")
+                } else if search.query.trim().is_empty() {
+                    Some("Give the words to search in the document")
+                } else {
+                    None
+                };
+                if let Some(message) = missing {
+                    s.search.text = Lookup::Failed(Failure {
+                        message: message.into(),
+                        blocked: false,
+                    });
+                    self.log(LogLevel::Warn, message);
+                    return vec![];
+                }
+                s.search.text = Lookup::Running;
+                vec![Command::SearchText {
+                    request: self.text_request,
+                    search,
+                }]
             }
             Action::Quit => {
                 s.quit = true;
@@ -370,7 +414,59 @@ impl App {
                 self.log(LogLevel::Error, format!("Could not open the job: {e}"));
                 vec![]
             }
+            Event::Searched { request, .. } if request != self.search_request => vec![],
+            Event::TextSearched { request, .. } if request != self.text_request => vec![],
+            Event::Searched {
+                result: Ok(page), ..
+            } => {
+                self.log(
+                    LogLevel::Info,
+                    format!(
+                        "Search: {} results",
+                        crate::format::count(page.total.into())
+                    ),
+                );
+                for diagnostic in &page.diagnostics {
+                    self.log(LogLevel::Warn, format!("Search: {diagnostic}"));
+                }
+                self.state.search.catalogue = Lookup::Done(page);
+                vec![]
+            }
+            Event::Searched { result: Err(e), .. } => {
+                self.log(LogLevel::Error, format!("Search failed: {}", e.message));
+                self.state.search.catalogue = Lookup::Failed(e);
+                vec![]
+            }
+            Event::TextSearched {
+                result: Ok(matches),
+                ..
+            } => {
+                self.log(
+                    LogLevel::Info,
+                    format!("Search in the text: {} matches", matches.count),
+                );
+                self.state.search.text = Lookup::Done(matches);
+                vec![]
+            }
+            Event::TextSearched { result: Err(e), .. } => {
+                self.log(
+                    LogLevel::Error,
+                    format!("Search in the text failed: {}", e.message),
+                );
+                self.state.search.text = Lookup::Failed(e);
+                vec![]
+            }
         }
+    }
+
+    /// Records a catalogue search that cannot be sent.
+    fn search_failed(&mut self, message: String) -> Vec<Command> {
+        self.log(LogLevel::Warn, message.clone());
+        self.state.search.catalogue = Lookup::Failed(Failure {
+            message,
+            blocked: false,
+        });
+        vec![]
     }
 
     /// Changes the settings in force and the ones to save alike.

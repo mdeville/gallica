@@ -22,6 +22,7 @@ pub mod log;
 pub mod messages;
 pub mod plan;
 pub mod prompt;
+pub mod search;
 pub mod settings;
 pub mod state;
 
@@ -30,6 +31,10 @@ pub use engine::Engine;
 pub use log::{LogBuffer, LogEntry, LogLevel, Verbosity};
 pub use messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
 pub use prompt::Confirm;
+pub use search::{
+    DocumentKind, Lookup, SearchHit, SearchPage, SearchRequest, Searches, TextMatches,
+    TextSearchRequest,
+};
 pub use settings::{Settings, VariantSpec};
 pub use state::{
     AppState, Estimate, ItemId, ItemState, ItemStatus, Phase, Plan, PlanItem, Progress, Resolved,

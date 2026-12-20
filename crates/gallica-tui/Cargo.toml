@@ -10,16 +10,23 @@
 	path = "src/main.rs"
 
 [dependencies]
+	axum.workspace = true
 	clap.workspace = true
 	crossterm.workspace = true
 	futures.workspace = true
 	gallica-core = { path = "../gallica-core" }
 	indicatif.workspace = true
 	ratatui.workspace = true
+	rmcp.workspace = true
+	serde.workspace = true
 	tokio = { workspace = true, features = ["signal"] }
+	tokio-util.workspace = true
 	tracing.workspace = true
 
 [dev-dependencies]
 	insta.workspace = true
+	rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
+	reqwest.workspace = true
+	serde_json.workspace = true
 	tempfile = "3"
 	wiremock = "0.6"

@@ -13,6 +13,11 @@ build *args:
 tui *args:
     @cargo run -p gallica-tui --bin gallica -- "$@"
 
+# Run the MCP server: on stdin and stdout, or over HTTP with `just mcp --listen 127.0.0.1:8080` and a bearer token in GALLICA_MCP_TOKEN
+[positional-arguments]
+mcp *args:
+    @cargo run --quiet -p gallica-tui --bin gallica -- mcp "$@"
+
 # Run the desktop GUI
 [positional-arguments]
 gui *args:
