@@ -1,16 +1,18 @@
 name: CI
 
+# Pushes to main are checked by the Release workflow, which calls this one
+# before it publishes anything.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # Not on main: every commit there keeps its result.
+  # The name is the one of the calling workflow when there is one.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Not on main: a cancelled run would skip the release that follows it.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -24,6 +26,10 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: nix develop --command just check
+      # With the toolchain of `rust-version` in its Cargo.toml, not the pinned
+      # one. The SDK alone: the other crates are not published.
+      - name: Build the SDK with its minimum Rust version
+        run: nix develop .#msrv --command cargo check --package gallica --locked
 
   # The binaries ship for these too, and the tests use a local mock server.
   test:

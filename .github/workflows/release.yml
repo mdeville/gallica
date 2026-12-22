@@ -1,0 +1,135 @@
+name: Release
+
+# Releases are made by release-plz (https://release-plz.dev), configured in
+# release-plz.toml. On every push to main:
+#
+# - `release-pr` opens or updates the release pull request: the next version
+#   in Cargo.toml and Cargo.lock, and CHANGELOG.md written from the commits
+#   since the last release. cargo-semver-checks tells it whether the public
+#   API of the SDK broke, which decides the version.
+# - `release` publishes the SDK when crates.io does not have the version of
+#   Cargo.toml, which is the case once the release pull request is merged. It
+#   tags the commit and creates the GitHub release. It runs after the checks
+#   of the CI.
+# - `binaries` then builds the applications with scripts/release.sh, on each
+#   system, and adds them to that GitHub release.
+#
+# Requires:
+# - a trusted publisher for the crate `gallica` on crates.io (Settings >
+#   Trusted Publishing): this repository, workflow `release.yml`, environment
+#   `release`. No token is stored. Required reviewers on the `release`
+#   environment (Settings > Environments) make each publication wait for an
+#   approval.
+# - the GitHub App of the repository, which opens the release pull request so
+#   that the CI runs on it: its Client ID in the variable APP_CLIENT_ID and
+#   one of its private keys in the secret APP_PRIVATE_KEY. The app is
+#   installed on this repository with the permissions Contents and Pull
+#   requests, read and write.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      # The tag and the GitHub release.
+      contents: write
+      pull-requests: read
+      # The identity crates.io trusts.
+      id-token: write
+    outputs:
+      created: ${{ steps.release-plz.outputs.releases_created }}
+      # Of the one package release-plz handles.
+      tag: ${{ fromJSON(steps.release-plz.outputs.releases || '[]')[0].tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The one pinned in rust-toolchain.toml.
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5
+        id: release-plz
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # A failed job can be run again: the script replaces the files of the same
+  # name.
+  binaries:
+    name: binaries (${{ matrix.os }})
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux and Windows x86_64.
+          - os: ubuntu-latest
+          # Linux aarch64.
+          - os: ubuntu-24.04-arm
+            args: --native-only
+          # macOS aarch64.
+          - os: macos-latest
+    runs-on: ${{ matrix.os }}
+    permissions:
+      # The files of the GitHub release.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          # The script checks that the commit is on the remote.
+          fetch-depth: 0
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and upload
+        run: scripts/release.sh ${{ matrix.args }} "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+
+  release-pr:
+    runs-on: ubuntu-latest
+    # One at a time, the latest last: each run rewrites the pull request.
+    concurrency:
+      group: release-pr-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - name: Authenticate as the GitHub App
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}

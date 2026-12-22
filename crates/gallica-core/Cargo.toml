@@ -3,6 +3,8 @@
 	edition.workspace = true
 	license.workspace = true
 	name = "gallica-core"
+	# Released as binaries on GitHub, not on crates.io.
+	publish = false
 	version.workspace = true
 
 [dependencies]

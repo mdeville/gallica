@@ -43,18 +43,25 @@ jobs:
       - name: Flake
         run: nix flake check
 
-  # Builds the binaries of a release, and publishes nothing. On Linux: those
-  # for Linux and Windows. On macOS: those for macOS.
+  # Builds the binaries of a release, and publishes nothing: the same systems
+  # as the `binaries` job of the Release workflow.
   release-dry-run:
     name: release dry run (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          # Linux and Windows x86_64.
+          - os: ubuntu-latest
+          # Linux aarch64.
+          - os: ubuntu-24.04-arm
+            args: --native-only
+          # macOS aarch64.
+          - os: macos-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - run: nix develop --command just release-dry-run
+      - run: nix develop --command just release-dry-run ${{ matrix.args }}

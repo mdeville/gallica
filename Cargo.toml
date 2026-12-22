@@ -11,6 +11,7 @@
 	[workspace.package]
 		edition = "2024"
 		license = "MIT OR Apache-2.0"
+		repository = "https://github.com/mdeville/gallica"
 		version = "0.3.1"
 
 	[workspace.dependencies]

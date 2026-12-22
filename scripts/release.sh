@@ -9,6 +9,7 @@
 #
 #   --draft          create the release as a draft, to check it before publishing
 #   --windows-only   skip the native binaries (see below)
+#   --native-only    skip the Windows binaries
 #   --dry-run        build and name the files, but publish nothing
 #   -h, --help       show this help
 #
@@ -28,11 +29,12 @@ die() {
   exit 1
 }
 
-draft=false windows_only=false dry_run=false tag=
+draft=false windows_only=false native_only=false dry_run=false tag=
 for arg in "$@"; do
   case "$arg" in
     --draft) draft=true ;;
     --windows-only) windows_only=true ;;
+    --native-only) native_only=true ;;
     --dry-run) dry_run=true ;;
     -h | --help)
       usage
@@ -45,6 +47,8 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+$windows_only && $native_only && die "--windows-only and --native-only leave nothing to build"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 command -v nix >/dev/null || die "nix is not installed"
@@ -114,8 +118,10 @@ zig_build() {
 
 case "$system" in
   *-linux)
-    nix_build gallica-tui-windows gallica.exe "gallica-$version-windows-x86_64.exe"
-    nix_build gallica-gui-windows gallica-gui.exe "gallica-gui-$version-windows-x86_64.exe"
+    if ! $native_only; then
+      nix_build gallica-tui-windows gallica.exe "gallica-$version-windows-x86_64.exe"
+      nix_build gallica-gui-windows gallica-gui.exe "gallica-gui-$version-windows-x86_64.exe"
+    fi
     $windows_only || zig_build
     ;;
   *)

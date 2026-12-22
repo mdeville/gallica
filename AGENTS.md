@@ -18,7 +18,14 @@ Tools come from the Nix dev shell. Outside it (no direnv), prefix commands with
   `GALLICA_MCP_TOKEN`. Its tools contact the real BnF servers.
 
 `just release` publishes a GitHub release. Never run it unless asked;
-`just release-dry-run` only builds.
+`just release-dry-run` only builds. Releases are normally made by the
+`Release` workflow (release-plz), when its release pull request is merged:
+see "Releasing" in `README.md`.
+
+Pull requests are squashed and their title is a conventional commit
+(`feat: ..`, `fix: ..`, `chore: ..`), written for users: it becomes an entry
+of `CHANGELOG.md`. Do not edit the version or the changelog by hand outside
+the release pull request.
 
 ## Never load the BnF servers
 
@@ -86,6 +93,10 @@ Behaviour to preserve:
 - Declare dependency versions in the root `[workspace.dependencies]` and use
   `.workspace = true` in the crates. The release version is the workspace
   `version`.
+- Only the SDK (`crates/gallica`) is published to crates.io: its public API
+  follows semver, and it must build with the `rust-version` of its
+  `Cargo.toml` (`nix develop .#msrv --command cargo check -p gallica`). The
+  other crates have `publish = false`.
 - Nix flakes only see files known to git: `git add` new files before `nix build`.
 - Libraries loaded at run time (GL, Wayland, X11, dbus) are listed in
   `nix/libs.nix`. A GUI dependency that loads another one needs it there.
