@@ -1,7 +1,8 @@
 # AGENTS.md
 
 Bulk downloader for Gallica (the BnF's digital library). `README.md` covers
-usage, `docs/SPEC.md` the application design. The spec's code blocks are
+usage, `CONTRIBUTING.md` building and releasing, `docs/SPEC.md` the
+application design. The spec's code blocks are
 sketches: where they differ from the code, the code is right.
 
 ## Commands
@@ -20,7 +21,7 @@ Tools come from the Nix dev shell. Outside it (no direnv), prefix commands with
 `just release` publishes a GitHub release. Never run it unless asked;
 `just release-dry-run` only builds. Releases are normally made by the
 `Release` workflow (release-plz), when its release pull request is merged:
-see "Releasing" in `README.md`.
+see "Releasing" in `CONTRIBUTING.md`.
 
 Pull requests are squashed and their title is a conventional commit
 (`feat: ..`, `fix: ..`, `chore: ..`), written for users: it becomes an entry

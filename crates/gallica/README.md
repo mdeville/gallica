@@ -1,5 +1,12 @@
 # gallica
 
+[![crates.io](https://img.shields.io/crates/v/gallica.svg)](https://crates.io/crates/gallica)
+[![docs.rs](https://img.shields.io/docsrs/gallica)](https://docs.rs/gallica)
+[![Release](https://img.shields.io/github/v/release/mdeville/gallica)](https://github.com/mdeville/gallica/releases/latest)
+[![CI](https://github.com/mdeville/gallica/actions/workflows/release.yml/badge.svg)](https://github.com/mdeville/gallica/actions/workflows/release.yml)
+[![MSRV](https://img.shields.io/crates/msrv/gallica)](https://github.com/mdeville/gallica/blob/main/crates/gallica/Cargo.toml)
+[![License: MIT](https://img.shields.io/crates/l/gallica)](https://github.com/mdeville/gallica/blob/main/LICENSE)
+
 A client for the APIs of [Gallica](https://gallica.bnf.fr), the digital library
 of the Bibliothèque nationale de France.
 
@@ -79,4 +86,4 @@ client with a `User-Agent` that includes a way to contact you, and read the
 
 ## License
 
-MIT or Apache-2.0, at your option.
+[MIT](https://github.com/mdeville/gallica/blob/main/LICENSE).

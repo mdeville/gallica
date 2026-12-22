@@ -5,7 +5,7 @@
 	edition.workspace = true
 	# What the published crate contains. Not the tests: they need the saved
 	# answers of tests/fixtures.
-	include = ["/LICENSE-APACHE", "/LICENSE-MIT", "/README.md", "/examples", "/src"]
+	include = ["/LICENSE", "/README.md", "/examples", "/src"]
 	keywords = ["bnf", "gallica", "iiif", "library", "sru"]
 	license.workspace = true
 	name = "gallica"
