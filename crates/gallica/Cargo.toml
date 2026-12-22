@@ -1,8 +1,19 @@
+# The only crate of the workspace published to crates.io.
 [package]
+	categories = ["api-bindings", "web-programming::http-client"]
 	description = "Client SDK for the Gallica (BnF) APIs: SRU search, Document services and IIIF images"
 	edition.workspace = true
+	# What the published crate contains. Not the tests: they need the saved
+	# answers of tests/fixtures.
+	include = ["/LICENSE", "/README.md", "/examples", "/src"]
+	keywords = ["bnf", "gallica", "iiif", "library", "sru"]
 	license.workspace = true
 	name = "gallica"
+	readme = "README.md"
+	repository.workspace = true
+	# The oldest toolchain the SDK builds with, checked by the CI. The
+	# applications are built with the one of rust-toolchain.toml.
+	rust-version = "1.88"
 	version.workspace = true
 
 [dependencies]

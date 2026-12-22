@@ -36,6 +36,12 @@
           inherit (pkgs) lib;
           libs = import ./nix/libs.nix { inherit pkgs; };
           nativeBuildInputs = [ pkgs.pkg-config ];
+          # Work environments sometimes export a shared target dir and linker
+          # flags; this project builds on its own.
+          shellHook = ''
+            unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR RUSTFLAGS
+            export NIX_CFLAGS_LINK="''${NIX_CFLAGS_LINK//-fuse-ld=mold/}"
+          '';
 
           # Native builds go through crate2nix.
           native = import ./nix/crate2nix.nix {
@@ -89,12 +95,16 @@
             RUST_SRC_PATH = "${toolchain}/lib/rustlib/src/rust/library";
             # winit and glow load these at run time.
             LD_LIBRARY_PATH = lib.makeLibraryPath libs.gui;
-            # Work environments sometimes export a shared target dir and linker
-            # flags; this project builds on its own.
-            shellHook = ''
-              unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR RUSTFLAGS
-              export NIX_CFLAGS_LINK="''${NIX_CFLAGS_LINK//-fuse-ld=mold/}"
-            '';
+            inherit shellHook;
+          };
+
+          # The oldest toolchain the SDK supports, to check that it still
+          # builds with it: `nix develop .#msrv --command cargo check -p gallica`.
+          devShells.msrv = pkgs.mkShell {
+            packages = [
+              pkgs.rust-bin.stable."${(lib.importTOML ./crates/gallica/Cargo.toml).package.rust-version}.0".minimal
+            ];
+            inherit shellHook;
           };
 
           formatter = pkgs.nixfmt-tree;

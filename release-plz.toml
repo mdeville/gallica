@@ -1,0 +1,46 @@
+# Configuration of release-plz (https://release-plz.dev/docs/config), run by
+# .github/workflows/release.yml.
+#
+# The crates share the version of the workspace, and a release is the one of
+# the whole project: one version, one tag, one GitHub release, one changelog.
+# Only the SDK is published to crates.io. The Release workflow adds the
+# binaries of the applications to the GitHub release.
+
+# The applications: not on crates.io, so their last release is read from the
+# git tags. The tag and the GitHub release are made once, for the SDK.
+[workspace]
+	changelog_update = false
+	git_only = true
+	git_release_enable = false
+	# As the releases made before release-plz: v0.3.1.
+	git_release_name = "v{{ version }}"
+	git_tag_enable = false
+	git_tag_name = "v{{ version }}"
+	semver_check = false
+
+# The SDK: its last release is the one of crates.io.
+[[package]]
+	name = "gallica"
+	# One changelog for the project, with the commits of every crate. A change
+	# in an application alone also makes a release, with a patch version.
+	changelog_include = ["gallica-core", "gallica-gui", "gallica-mcp", "gallica-tui"]
+	changelog_path = "CHANGELOG.md"
+	changelog_update = true
+	git_only = false
+	git_release_enable = true
+	git_tag_enable = true
+	semver_check = true
+
+# The sections of CHANGELOG.md, from the type of each commit title. The
+# defaults of release-plz, except that what does not reach the users is left
+# out.
+[changelog]
+	commit_parsers = [
+		{ message = "^feat", group = "added" },
+		{ message = "^changed", group = "changed" },
+		{ message = "^deprecated", group = "deprecated" },
+		{ message = "^fix", group = "fixed" },
+		{ message = "^security", group = "security" },
+		{ message = "^(build|chore|ci|test)", skip = true },
+		{ message = "^.*", group = "other" },
+	]

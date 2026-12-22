@@ -1,5 +1,12 @@
 # gallica
 
+[![crates.io](https://img.shields.io/crates/v/gallica.svg)](https://crates.io/crates/gallica)
+[![docs.rs](https://img.shields.io/docsrs/gallica)](https://docs.rs/gallica)
+[![Release](https://img.shields.io/github/v/release/mdeville/gallica)](https://github.com/mdeville/gallica/releases/latest)
+[![CI](https://github.com/mdeville/gallica/actions/workflows/release.yml/badge.svg)](https://github.com/mdeville/gallica/actions/workflows/release.yml)
+[![MSRV](https://img.shields.io/crates/msrv/gallica)](https://github.com/mdeville/gallica/blob/main/crates/gallica/Cargo.toml)
+[![License: MIT](https://img.shields.io/crates/l/gallica)](https://github.com/mdeville/gallica/blob/main/LICENSE)
+
 A bulk downloader for [Gallica](https://gallica.bnf.fr), the digital library of
 the Bibliothèque nationale de France, written in Rust.
 
@@ -189,35 +196,18 @@ cargo run --example inspect -- https://gallica.bnf.fr/ark:/12148/cb327110547/
 cargo run --example inspect -- https://gallica.bnf.fr/ark:/12148/bpt6k961287k --download
 ```
 
-## Building
-
-With Nix (flakes), `nix develop` gives a shell with the toolchain pinned by
-`rust-toolchain.toml` through [rust-overlay](https://github.com/oxalica/rust-overlay);
-`nix build` builds the command line and terminal UI (`gallica`),
-`nix build .#gallica-gui` the desktop GUI, and `nix flake check` runs every
-crate's tests. These native builds use [crate2nix](https://github.com/nix-community/crate2nix)
-(one derivation per crate) through import from derivation, so `nix flake show`
-lists them as omitted unless `--allow-import-from-derivation` is given. From Linux,
-`nix build .#gallica-tui-windows` and `.#gallica-gui-windows` cross compile
-self-contained Windows x86_64 executables (MinGW, plain cargo build, tests not
-run). `scripts/release.sh` builds the release binaries and publishes them on
-GitHub (`--dry-run` to only build); its Linux binaries run without Nix, on
-glibc 2.28 or later. Without Nix, any recent stable Rust (edition 2024) works:
-
-```sh
-cargo build
-cargo test
-```
-
-The common tasks are in the `justfile`: `just` lists them, `just check` runs
-the formatting, lint and test checks, and `just deny` checks the dependencies
-(advisories, licences). The Nix shell provides the tools. CI runs both, and the
-tests on Windows and macOS.
-
-Tests run against a local mock server; nothing talks to the BnF.
-
 ## Being a good citizen
 
 Gallica is a public service. Keep the default throttling, identify your
 client with a `User-Agent` that includes a way to contact you, and read the
 [conditions of use](https://gallica.bnf.fr/html/und/conditions-dutilisation-des-contenus-de-gallica).
+
+## Contributing
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) covers building, the checks and how
+releases are made. The changes of each version are in
+[`CHANGELOG.md`](CHANGELOG.md).
+
+## License
+
+[MIT](LICENSE).
