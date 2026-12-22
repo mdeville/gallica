@@ -1,0 +1,60 @@
+name: Nix
+
+# Checks what the CI does not build: the packages of the flake, and the
+# release binaries as scripts/release.sh makes them. Both are slow, so they
+# only run when something they depend on changes.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - scripts/**
+      - justfile
+      - rust-toolchain.toml
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - .github/workflows/nix.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  flake:
+    name: nix flake check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Format
+        run: nix fmt -- --ci
+      # Builds every crate with crate2nix and runs its tests in the sandbox.
+      - name: Flake
+        run: nix flake check
+
+  # Builds the binaries of a release, and publishes nothing. On Linux: those
+  # for Linux and Windows. On macOS: those for macOS.
+  release-dry-run:
+    name: release dry run (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - run: nix develop --command just release-dry-run
