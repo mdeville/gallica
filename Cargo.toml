@@ -12,7 +12,7 @@
 		edition = "2024"
 		license = "MIT"
 		repository = "https://github.com/mdeville/gallica"
-		version = "0.3.1"
+		version = "0.3.2"
 
 	[workspace.dependencies]
 		axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
