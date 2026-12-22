@@ -40,7 +40,7 @@
 		insta = "1"
 		jiff = "1"
 		lru = "0.19"
-		quick-xml = "0.42"
+		quick-xml = "0.43"
 		ratatui = "0.30"
 		regex = "1"
 		# TLS is set up by the SDK (rustls, aws-lc-rs, the roots of Mozilla), so
