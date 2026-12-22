@@ -1,0 +1,32 @@
+// Renovate keeps the lock files, the GitHub Actions and the dependencies up to
+// date. Needs the Renovate app on this repository:
+// https://github.com/apps/renovate
+{
+	$schema: "https://docs.renovatebot.com/renovate-schema.json",
+	extends: [
+		"config:recommended",
+		// A tag can be moved to other code, a commit cannot.
+		"helpers:pinGitHubActionDigests",
+	],
+	// Titles as conventional commits: `chore(deps): ..`.
+	semanticCommits: "enabled",
+	// One pull request a week that refreshes Cargo.lock and flake.lock.
+	lockFileMaintenance: { enabled: true },
+	// In beta, so off by default. For flake.lock.
+	nix: { enabled: true },
+	packageRules: [
+		{
+			// A version that the requirement of Cargo.toml already allows comes
+			// with the weekly refresh of Cargo.lock.
+			description: "Open a pull request for a crate only when Cargo.toml must change",
+			matchManagers: ["cargo"],
+			rangeStrategy: "replace",
+		},
+		{
+			// nixpkgs-unstable moves every day. The weekly refresh is enough.
+			description: "Update the flake inputs with the lock file only",
+			matchManagers: ["nix"],
+			enabled: false,
+		},
+	],
+}
