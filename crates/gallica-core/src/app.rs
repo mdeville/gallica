@@ -106,7 +106,12 @@ impl App {
                 self.change_settings(|st| st.max_issues = n.filter(|n| *n > 0))
             }
             Action::SetVariant(v) => self.change_settings(|st| st.variant = v),
-            Action::SetOutputDir(dir) => self.change_settings(|st| st.output_dir = dir.clone()),
+            Action::SetOutputDir(dir) => {
+                let commands = self.change_settings(|st| st.output_dir = dir.clone());
+                let output = &self.state.settings.output_dir;
+                self.state.library.enter(output);
+                commands
+            }
             Action::SetOverwrite(b) => self.change_settings(|st| st.overwrite = b),
             Action::SetSaveText(b) => self.change_settings(|st| st.save_text = b),
             Action::SetLanguage(code) => {
