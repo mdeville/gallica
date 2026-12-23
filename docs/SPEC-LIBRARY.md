@@ -236,8 +236,25 @@ a page exist in the API, and the experiment of section 9 chooses:
 | OCR with annotations | `ocr().process` with `document_annotation_format` and `document_annotation_prompt`, and `bbox_annotation_format` for each image found on the page | transcription and structured record in one call; the annotation of each image region may suit pages that mix content |
 | Multimodal chat | `chat().complete` with the image and a response schema | more freedom in the prompt |
 
-Embeddings are made from text (the record and the answers) with
-`embeddings().create`. Model names are settings, not constants.
+Model names are settings, not constants.
+
+**Embeddings.** The vector of a page is made from its core record alone
+(transcription and description), with Mistral Embed through
+`embeddings().create`. It is computed once and does not change when a grid
+does: the answers of a grid act through the filters, which are exact.
+
+- *Why the service and not a local model:* the cost is negligible (section
+  6), and a local model means an inference runtime in native code in the
+  Windows cross build and the zig build, a download of several hundred MB
+  and hours of CPU for a large library. What it would bring is semantic
+  search without network or key. Deferred: the trait allows it, and the
+  store keeps the model with each vector.
+- *A candidate second vector:* Mistral Multimodal Embed ("Clipstral") puts
+  images and multilingual text in one space of 1,024 dimensions, with open
+  weights. A query could then be compared with the page image itself, which
+  suits what is depicted and visual style more than narrative. Its price
+  and its use through mistral-rs are not known yet. The experiment tries it
+  beside the text vector, not in its place.
 
 **Batch by default.** An analysis job goes through `batch()`: it is cheaper
 and nothing waits for it. Direct calls are for what the user waits for: the
@@ -280,7 +297,7 @@ this order:
 4. **Batch**, as said in 5.4.
 5. **Triage before reading.** A page of plain text or advertisements is not
    read. Triage may itself cost a small call per page, when that is clearly
-   less than the readings it avoids: the plan shows both figures.
+   less than the readings it avoids: the plan shows both figures (6.1).
 6. **Read once, ask often.** The reading is the expensive call and happens
    once per page. Questions added later are answered from its text.
 7. **Smallest image that works.** The default preview (about 1024×1536) is
@@ -292,6 +309,34 @@ this order:
 
 The store records the cost of each call, so the library can report what a
 corpus, a grid or a question has cost.
+
+### 6.1 Orders of magnitude
+
+With the prices of Mistral's documentation on 2026-12-23, in US dollars,
+without the batch discount (50%, not confirmed for OCR). The token counts
+are assumptions that the experiment replaces with measures.
+
+| Call | Assumption | Per 1,000 pages |
+|---|---|---|
+| Triage | smallest vision model (Ministral 3 3B, $0.10 per million tokens), image reduced to about 512×768, one word answered | $0.06 |
+| Reading, OCR 4.1 with annotations | $5 per 1,000 annotated pages | $5 |
+| Reading, vision chat | Ministral 3 14B ($0.20 per million tokens), a 1024×1536 image (about 2,000 tokens), 2,500 tokens in and 1,500 out | $0.80 |
+| One question from text | 1,600 tokens in, 100 out, Ministral 3 3B to Mistral Small 4 | $0.17 to $0.30 |
+| Embedding | Mistral Embed ($0.10 per million tokens), 1,500 tokens | $0.15 |
+
+For 100,000 pages read with annotated OCR:
+
+| Pages with stories | No triage | With triage |
+|---|---|---|
+| 30% | $500 | $156 |
+| 60% | $500 | $306 |
+| 90% | $500 | $456 |
+
+Triage costs about an eightieth of a reading, so it pays as soon as it sets
+aside more than one page in a hundred. The question about triage is
+therefore not its price but its mistakes: a story page set aside is never
+read. The plan and the library show the pages triage set aside, so that
+they can be checked by eye.
 
 ## 7. Search and corpus building
 
@@ -392,7 +437,10 @@ It answers:
 - Is one record per page enough for pages that mix content?
 - What does a page cost, read directly and in batch, and what does a
   question cost when answered from text?
-- Can triage be done for free, or cheaply enough?
+- Can triage be done for free? If it is a model call, how many story pages
+  does it wrongly set aside?
+- Does a second vector made from the image (Mistral Multimodal Embed) find
+  pages that the text vector misses?
 
 Sections 5 and 6 are revised with the results.
 
@@ -436,9 +484,10 @@ model changes.
 3. **The store.** Turso or the fallback: the checks of 4.1 decide. If the
    fallback is taken, the bundled SQLite is C code in the Windows cross
    build and the zig build, which is expected to work and to be checked.
-4. **Embeddings and grids.** Is the vector of a page made from the core
-   record alone, or also from the answers? The first never changes when a
-   grid does. The second searches better on what the researcher asked.
+4. **Free-text answers in search.** The vector is made from the core record
+   alone (5.4), so a free-text answer of a grid is found by keyword only.
+   If the experiment shows searches missing what such answers hold, the
+   answers of chosen grids are added to the vector.
 5. **Several machines.** Export and import cover a move. Two people working
    on one corpus are out of scope for now.
 6. **Changing the embedding model** means embedding everything again. Cheap,
