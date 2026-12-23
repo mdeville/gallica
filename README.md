@@ -10,6 +10,10 @@
 A bulk downloader for [Gallica](https://gallica.bnf.fr), the digital library of
 the Bibliothèque nationale de France, written in Rust.
 
+![The library of the desktop application: the issues of a periodical, a page to zoom, a search in the text and a collection](docs/demo.gif)
+
+<sub>*La Semaine de Suzette*, 1914. Source: gallica.bnf.fr / BnF.</sub>
+
 The project is built in layers:
 
 1. **`crates/gallica`** — a client SDK for the Gallica APIs;
@@ -27,10 +31,6 @@ The project is built in layers:
 Both are thin front ends over `crates/gallica-core`, the UI-agnostic
 application core (state, actions, events, a pure reducer and an engine running
 the SDK on tokio). The design is described in [docs/SPEC.md](docs/SPEC.md).
-
-![The library of the desktop application: the issues of a periodical, a page to zoom, a search in the text and a collection](docs/demo.gif)
-
-<sub>*La Semaine de Suzette*, 1914. Source: gallica.bnf.fr / BnF.</sub>
 
 ```sh
 # What is it?
