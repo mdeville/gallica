@@ -24,6 +24,8 @@ use serde::Serialize;
 pub use query::parse_views;
 pub use scan::scan;
 
+use crate::job::{ItemMetadata, read_json};
+use crate::layout;
 use crate::messages::{Failure, RequestId};
 use crate::search::Lookup;
 use store::Store;
@@ -64,6 +66,9 @@ pub enum LibraryRequest {
     Documents(Ark),
     /// The pages of one document on disk, in order.
     DocumentPages(Ark),
+    /// Delete the folder of a document, with all there is in it. What the
+    /// user wrote about its pages stays, for when it is downloaded again.
+    DeleteDocument(Ark),
     /// Find pages.
     Search(PageQuery),
     /// All that is known of one page.
@@ -388,6 +393,7 @@ impl LibraryRequest {
             | LibraryRequest::Note { .. }
             | LibraryRequest::Collect { .. }
             | LibraryRequest::DeleteCollection(_)
+            | LibraryRequest::DeleteDocument(_)
             | LibraryRequest::ExportCollection { .. }
             | LibraryRequest::Backup { .. }
             | LibraryRequest::Restore(_) => Topic::Change,
@@ -534,6 +540,40 @@ pub fn page_url(ark: &str, view: Option<u32>) -> String {
     }
 }
 
+/// Deletes the folder of a document. Returns the number of pages it had.
+fn delete_document(root: &Path, store: &mut Store, ark: &Ark) -> Result<u64> {
+    let missing = || LibraryError::new(t!("%{ark} is not in the library", ark = ark.name()));
+    let document = store.document(ark.name())?.ok_or_else(missing)?;
+    let dir = root.join(&document.path);
+    // The library may be out of date, and what is deleted does not come back:
+    // it must still be the folder of this document, below the library.
+    let inside = !document.path.is_empty()
+        && Path::new(&document.path)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+    let metadata = read_json::<ItemMetadata>(&dir.join(layout::METADATA_FILE));
+    if !inside || !metadata.is_ok_and(|m| m.ark.name() == ark.name()) {
+        return Err(LibraryError::new(t!(
+            "%{folder} is not the folder of %{ark} any more: scan the library again",
+            folder = dir.display(),
+            ark = ark.name()
+        )));
+    }
+    std::fs::remove_dir_all(&dir).map_err(|e| {
+        LibraryError::new(t!(
+            "Could not delete %{folder}: %{error}",
+            folder = dir.display(),
+            error = e
+        ))
+    })?;
+    // The folder of a year, if this was the last of its issues.
+    if let Some(parent) = dir.parent().filter(|parent| *parent != root) {
+        let _ = std::fs::remove_dir(parent);
+    }
+    store.remove(&[ark.name().to_string()])?;
+    Ok(document.pages.len() as u64)
+}
+
 /// Answers a request on the library of an output directory, which must have
 /// been scanned.
 pub fn run(root: &Path, request: LibraryRequest) -> Result<LibraryAnswer> {
@@ -549,6 +589,9 @@ pub fn run(root: &Path, request: LibraryRequest) -> Result<LibraryAnswer> {
                 )));
             }
             LibraryAnswer::Documents(documents)
+        }
+        LibraryRequest::DeleteDocument(ark) => {
+            LibraryAnswer::Count(delete_document(root, &mut store, &ark)?)
         }
         LibraryRequest::DocumentPages(ark) => {
             LibraryAnswer::DocumentPages(store.document_pages(ark.name())?)

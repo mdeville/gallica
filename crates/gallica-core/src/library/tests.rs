@@ -636,3 +636,43 @@ fn selects_pages_of_several_documents() {
     assert_eq!(views, [Some(1), Some(2), Some(3)]);
     assert_eq!(pages[2].path, "bpt6k961287k/f0003.jpg");
 }
+
+#[test]
+fn deletes_a_document_and_not_what_was_written_about_it() {
+    let root = library();
+    rescan(&root);
+    let tag = LibraryRequest::Tag {
+        pages: vec![selection(&[1])],
+        tags: vec!["vu".into()],
+        remove: false,
+    };
+    assert_eq!(count(&root, tag), 1);
+    let delete = || LibraryRequest::DeleteDocument(ark(ISSUE));
+
+    // Something else took the place of the folder since the scan.
+    let metadata = root.path().join(FOLDER).join("metadata.json");
+    let saved = fs::read(&metadata).unwrap();
+    fs::remove_file(&metadata).unwrap();
+    assert!(run(root.path(), delete()).is_err());
+    assert!(root.path().join(FOLDER).join("f0001.jpg").is_file());
+    fs::write(&metadata, saved).unwrap();
+
+    assert_eq!(count(&root, delete()), 8);
+    assert!(!root.path().join(FOLDER).exists());
+    assert!(!root.path().join(PERIODICAL).join("1921").exists());
+    assert!(
+        root.path()
+            .join(PERIODICAL)
+            .join("periodical.json")
+            .is_file()
+    );
+    assert!(run(root.path(), delete()).is_err(), "it is gone");
+
+    // Downloaded again, it has its tag.
+    document(root.path(), FOLDER, ISSUE, "1921-11-03", 8);
+    rescan(&root);
+    let LibraryAnswer::Page(card) = ask(&root, LibraryRequest::Page(ark(ISSUE), 1)) else {
+        panic!()
+    };
+    assert_eq!(card.tags, ["vu"]);
+}

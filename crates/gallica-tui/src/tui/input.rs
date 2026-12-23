@@ -94,6 +94,13 @@ pub fn handle_key(key: KeyEvent, ui: &mut UiState, app: &AppState) -> Vec<Action
                 KeyCode::PageDown => (current + 10).min(len - 1),
                 KeyCode::Home => 0,
                 KeyCode::End => len - 1,
+                KeyCode::Char('x') => {
+                    let item = app.plan.as_ref().and_then(|p| p.items.get(current));
+                    return vec![Action::LeaveOut {
+                        items: vec![current],
+                        out: !item.is_some_and(|item| app.is_left_out(item)),
+                    }];
+                }
                 _ => current,
             };
             ui.table.select(Some(next));

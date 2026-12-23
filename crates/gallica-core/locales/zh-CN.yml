@@ -107,3 +107,8 @@ _version: 1
 "line %{line}: %{error}": "第 %{line} 行：%{error}"
 "the file exists already": "文件已存在"
 "this is not a backup of a library": "这不是资料库的备份"
+"left out": "已排除"
+"Every item is left out of the download": "所有项目均已从下载中排除"
+"A run is in progress; cancel it before deleting a document": "下载正在进行；请先取消再删除文献"
+"%{folder} is not the folder of %{ark} any more: scan the library again": "%{folder} 已不是 %{ark} 的文件夹：请重新扫描文献库"
+"Could not delete %{folder}: %{error}": "无法删除 %{folder}：%{error}"

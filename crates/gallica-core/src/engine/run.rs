@@ -8,7 +8,7 @@ use std::sync::Arc;
 use futures::StreamExt;
 use gallica::document::{OaiRecord, Pagination};
 use gallica::download::DownloadOptions;
-use gallica::{Client, Error as SdkError};
+use gallica::{Ark, Client, Error as SdkError};
 use serde::Deserialize;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -32,6 +32,8 @@ pub(super) struct Run {
     pub(super) client: Client,
     pub(super) tx: EventSender,
     pub(super) pause: watch::Receiver<bool>,
+    /// May change during the run.
+    pub(super) left_out: watch::Receiver<HashSet<Ark>>,
     pub(super) cancel: CancellationToken,
     pub(super) resolved: Resolved,
     pub(super) plan: Arc<Plan>,
@@ -112,16 +114,22 @@ impl Run {
         let mut cancelled = false;
         // The metadata of an item is asked while the images of the one before
         // are fetched, so that the downloads do not wait for it.
-        let mut next: Option<Preparation> = None;
+        let mut next: Option<(ItemId, Preparation)> = None;
         for (n, item) in items.iter().enumerate() {
             self.wait_if_paused().await;
             if self.cancel.is_cancelled() {
                 cancelled = true;
                 break;
             }
+            if self.is_left_out(item) {
+                continue;
+            }
             self.send(Event::ItemStarted(item.id));
             let dir = layout::item_dir(&target_dir, &self.resolved, item);
-            let preparation = next.take().unwrap_or_else(|| self.prepare(item, &dir));
+            let preparation = match next.take() {
+                Some((id, preparation)) if id == item.id => preparation,
+                _ => self.prepare(item, &dir),
+            };
             let work = async {
                 let prepared = preparation
                     .await
@@ -129,9 +137,10 @@ impl Run {
                 match prepared {
                     Prepared::Done { views } => Ok(ItemOutcome::Skipped { views }),
                     Prepared::Todo { record, pagination } => {
-                        next = items.get(n + 1).map(|following| {
+                        let mut following = items[n + 1..].iter();
+                        next = following.find(|i| !self.is_left_out(i)).map(|following| {
                             let dir = layout::item_dir(&target_dir, &self.resolved, following);
-                            self.prepare(following, &dir)
+                            (following.id, self.prepare(following, &dir))
                         });
                         self.download(item, &dir, *record, pagination, previous_variant)
                             .await
@@ -175,6 +184,10 @@ impl Run {
             }
         }
         self.send(Event::RunFinished { failed, cancelled });
+    }
+
+    fn is_left_out(&self, item: &PlanItem) -> bool {
+        self.left_out.borrow().contains(&item.ark)
     }
 
     fn send(&self, event: Event) {
@@ -226,6 +239,11 @@ impl Run {
                 resolved: self.resolved.clone(),
                 settings: self.settings.for_job(),
                 plan: self.plan.clone(),
+                left_out: {
+                    let items = self.plan.items.iter();
+                    let left_out = items.filter(|i| self.is_left_out(i));
+                    left_out.map(|i| i.ark.clone()).collect()
+                },
                 saved_at: job::now_unix(),
             },
         )?;

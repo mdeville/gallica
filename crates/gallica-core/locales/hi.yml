@@ -107,3 +107,8 @@ _version: 1
 "line %{line}: %{error}": "पंक्ति %{line}: %{error}"
 "the file exists already": "फ़ाइल पहले से मौजूद है"
 "this is not a backup of a library": "यह लाइब्रेरी का बैकअप नहीं है"
+"left out": "छोड़ा"
+"Every item is left out of the download": "सभी आइटम डाउनलोड से छोड़े गए हैं"
+"A run is in progress; cancel it before deleting a document": "डाउनलोड जारी है; दस्तावेज़ हटाने से पहले इसे रद्द करें"
+"%{folder} is not the folder of %{ark} any more: scan the library again": "%{folder} अब %{ark} का फ़ोल्डर नहीं है: लाइब्रेरी को फिर से स्कैन करें"
+"Could not delete %{folder}: %{error}": "%{folder} हटाया नहीं जा सका: %{error}"

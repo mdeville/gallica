@@ -1,11 +1,12 @@
 //! Actions (from the user), events (from the engine) and commands (to the
 //! engine).
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gallica::QuotaClass;
+use gallica::{Ark, QuotaClass};
 
 use crate::job::JobFile;
 use crate::library::{LibraryAnswer, LibraryRequest, ScanProgress, ScanReport};
@@ -63,6 +64,14 @@ pub enum Action {
     Cancel,
     /// Run again the items that failed.
     RetryFailed,
+    /// Leave these items of the plan out of the download, or take them back.
+    /// During a run, it holds for those not started yet.
+    LeaveOut {
+        /// The items.
+        items: Vec<ItemId>,
+        /// `false` to take them back.
+        out: bool,
+    },
     /// Load a previous job file.
     OpenJob(PathBuf),
     /// Search the catalogue. Allowed at any time, a run included.
@@ -72,6 +81,9 @@ pub enum Action {
     /// Bring the library of the output directory up to date with its
     /// folders. Allowed at any time.
     ScanLibrary,
+    /// The same without a word, unless something changed: for the scans the
+    /// user did not ask for.
+    RefreshLibrary,
     /// Read or change the library of the output directory. Allowed at any
     /// time.
     Library(LibraryRequest),
@@ -238,7 +250,11 @@ pub enum Command {
         settings: Settings,
         /// Restrict to these items (retry), else all.
         only: Option<Vec<ItemId>>,
+        /// The documents left out.
+        left_out: HashSet<Ark>,
     },
+    /// Leave these documents, and no other, out of the current run.
+    LeaveOut(HashSet<Ark>),
     /// Pause the run.
     Pause,
     /// Resume the run.

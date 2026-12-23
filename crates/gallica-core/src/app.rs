@@ -13,7 +13,8 @@ use crate::plan;
 use crate::search::Lookup;
 use crate::settings::Settings;
 use crate::state::{
-    AppState, ItemId, ItemState, ItemStatus, Phase, Plan, Progress, Run, TargetStatus,
+    AppState, Estimate, ItemId, ItemState, ItemStatus, Phase, Plan, PlanItem, Progress, Run,
+    TargetStatus,
 };
 
 /// The application.
@@ -31,6 +32,8 @@ pub struct App {
     search_request: RequestId,
     /// The latest search in a text, likewise.
     text_request: RequestId,
+    /// The scan in progress says nothing unless something changed.
+    quiet_scan: bool,
     /// The latest request to the library, scans included, likewise.
     library_request: RequestId,
 }
@@ -54,6 +57,7 @@ impl App {
             search_request: 0,
             text_request: 0,
             library_request: 0,
+            quiet_scan: false,
         }
     }
 
@@ -91,6 +95,7 @@ impl App {
                 s.target.status = TargetStatus::Resolving;
                 s.target.resolved = None;
                 s.plan = None;
+                s.left_out.clear();
                 s.run = Run {
                     phase: Phase::Resolving,
                     ..Default::default()
@@ -187,6 +192,7 @@ impl App {
                     vec![]
                 }
             }
+            Action::LeaveOut { items, out } => self.leave_out(&items, out),
             Action::OpenJob(path) => {
                 if s.run.phase.is_active() {
                     self.log(
@@ -241,18 +247,29 @@ impl App {
                     search,
                 }]
             }
-            Action::ScanLibrary => {
+            Action::ScanLibrary | Action::RefreshLibrary => {
+                let quiet = action == Action::RefreshLibrary;
                 s.library.enter(&s.settings.output_dir);
                 if s.library.scan.is_running() {
-                    self.log(LogLevel::Info, t!("The library is being scanned already"));
+                    if !quiet {
+                        self.log(LogLevel::Info, t!("The library is being scanned already"));
+                    }
                     return vec![];
                 }
+                self.quiet_scan = quiet;
                 self.library_request += 1;
                 s.library.scanning(self.library_request);
                 vec![Command::ScanLibrary {
                     request: self.library_request,
                     root: s.settings.output_dir.clone(),
                 }]
+            }
+            Action::Library(LibraryRequest::DeleteDocument(_)) if s.run.phase.is_active() => {
+                self.log(
+                    LogLevel::Warn,
+                    t!("A run is in progress; cancel it before deleting a document"),
+                );
+                vec![]
             }
             Action::Library(request) => self.ask_library(request),
             Action::Quit => {
@@ -344,9 +361,14 @@ impl App {
             }
             Event::ItemStarted(id) => {
                 self.state.run.current = Some(id);
+                let counted = self.is_counted(id);
                 if let Some(it) = self.state.run.items.get_mut(id) {
                     it.status = ItemStatus::Fetching;
                     it.error = None;
+                }
+                // It was left out too late.
+                if !counted {
+                    self.count_items();
                 }
                 vec![]
             }
@@ -469,6 +491,7 @@ impl App {
                 s.target.resolved = Some(job.resolved);
                 s.target.status = TargetStatus::Resolved;
                 s.settings.apply_job(job.settings);
+                s.left_out = job.left_out.into_iter().collect();
                 s.run = Run {
                     phase: Phase::Ready,
                     items: vec![ItemState::default(); job.plan.items.len()],
@@ -506,6 +529,11 @@ impl App {
             Event::LibraryScanned {
                 result: Ok(report), ..
             } => {
+                let changed = report.added + report.updated + report.removed > 0;
+                if self.quiet_scan && !changed {
+                    self.state.library.scan = Lookup::Done(report);
+                    return vec![];
+                }
                 for problem in &report.problems {
                     self.log(LogLevel::Warn, problem.clone());
                 }
@@ -620,8 +648,85 @@ impl App {
         }
     }
 
+    /// The cost of the plan without what is left out.
+    fn estimate(&self, items: &[PlanItem]) -> Option<Estimate> {
+        let s = &self.state;
+        let resolved = s.target.resolved.as_ref()?;
+        let mut wanted = items.to_vec();
+        wanted.retain(|item| !s.is_left_out(item));
+        Some(plan::estimate(resolved, &wanted, &s.settings))
+    }
+
+    /// Leaves items out of the download, or takes them back.
+    fn leave_out(&mut self, items: &[ItemId], out: bool) -> Vec<Command> {
+        let s = &mut self.state;
+        let Some(plan) = s.plan.clone() else {
+            return vec![];
+        };
+        for &id in items {
+            let fetching = s.run.items.get(id).map(|it| it.status) == Some(ItemStatus::Fetching);
+            let Some(item) = plan.items.get(id).filter(|_| !fetching) else {
+                continue;
+            };
+            if out {
+                s.left_out.insert(item.ark.clone());
+            } else {
+                s.left_out.remove(&item.ark);
+            }
+        }
+        if let Some(estimate) = self.estimate(&plan.items) {
+            self.state.plan = Some(Arc::new(Plan {
+                items: plan.items.clone(),
+                estimate,
+            }));
+        }
+        if !self.state.run.phase.is_active() {
+            return vec![];
+        }
+        self.count_items();
+        vec![Command::LeaveOut(self.state.left_out.clone())]
+    }
+
+    /// `true` for the items that count in the progress of the run: the others
+    /// are left out, and were not started.
+    fn is_counted(&self, id: ItemId) -> bool {
+        let s = &self.state;
+        let started = s
+            .run
+            .items
+            .get(id)
+            .is_some_and(|it| it.status != ItemStatus::Pending);
+        let item = s.plan.as_ref().and_then(|p| p.items.get(id));
+        started || item.is_some_and(|item| !s.is_left_out(item))
+    }
+
+    /// Counts the items and the views of the run.
+    fn count_items(&mut self) {
+        let Some(plan) = self.state.plan.clone() else {
+            return;
+        };
+        let counted: Vec<&PlanItem> = plan
+            .items
+            .iter()
+            .filter(|item| self.is_counted(item.id))
+            .collect();
+        let run = &mut self.state.run;
+        run.progress.items_total = counted.len();
+        run.progress.views_total = Some(
+            counted
+                .iter()
+                .filter_map(|item| Some(expected_views(run.items.get(item.id)?, item.views)))
+                .sum(),
+        );
+    }
+
     /// Takes a new plan, ready to start.
-    fn set_plan(&mut self, plan: Plan) {
+    fn set_plan(&mut self, mut plan: Plan) {
+        if plan.items.iter().any(|item| self.state.is_left_out(item))
+            && let Some(estimate) = self.estimate(&plan.items)
+        {
+            plan.estimate = estimate;
+        }
         let est = &plan.estimate;
         let requests = est.metadata_requests + est.image_requests + est.text_requests;
         let mut msg = if est.views_known {
@@ -717,12 +822,16 @@ impl App {
                 _ => ItemState::default(),
             })
             .collect();
-        let views_total = items
+        let selected = plan
+            .items
             .iter()
-            .zip(&plan.items)
-            .map(|(it, pi)| expected_views(it, pi.views))
-            .sum();
-        let selected = only.as_ref().map_or(plan.items.len(), Vec::len);
+            .filter(|item| !s.is_left_out(item))
+            .filter(|item| retried.as_ref().is_none_or(|r| r.contains(&item.id)))
+            .count();
+        if selected == 0 {
+            self.log(LogLevel::Warn, t!("Every item is left out of the download"));
+            return vec![];
+        }
         let kept_done = items
             .iter()
             .filter(|it| it.status != ItemStatus::Pending)
@@ -732,20 +841,21 @@ impl App {
             phase: Phase::Running,
             items,
             progress: Progress {
-                items_total: plan.items.len(),
                 items_done: kept_done,
                 views_done: kept_views,
-                views_total: Some(views_total),
                 started_at: Some(Instant::now()),
                 ..Default::default()
             },
             ..Default::default()
         };
+        let folder = s.settings.output_dir.display().to_string();
+        let variant = s.settings.variant;
+        self.count_items();
         let message = t!(
             "Starting: %{items} items as %{variant} into %{folder}",
             items = selected,
-            variant = s.settings.variant,
-            folder = s.settings.output_dir.display()
+            variant = variant,
+            folder = folder
         );
         self.log(LogLevel::Info, message);
         vec![
@@ -755,6 +865,7 @@ impl App {
                 plan,
                 settings: self.state.settings.clone(),
                 only,
+                left_out: self.state.left_out.clone(),
             },
         ]
     }
@@ -1063,6 +1174,7 @@ mod tests {
     fn a_job_keeps_the_personal_settings() {
         let mut app = ready_app();
         let job = crate::job::JobFile {
+            left_out: vec![],
             version: crate::job::JOB_VERSION,
             input: "cb327110547".into(),
             resolved: resolved(),

@@ -4,10 +4,11 @@ mod query;
 mod run;
 
 use rust_i18n::t;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gallica::{Client, Error as SdkError};
+use gallica::{Ark, Client, Error as SdkError};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -36,6 +37,8 @@ pub struct Engine {
     tx: EventSender,
     handle: tokio::runtime::Handle,
     pause: watch::Sender<bool>,
+    /// The documents the current run leaves out.
+    left_out: watch::Sender<HashSet<Ark>>,
     cancel: CancellationToken,
     run: Option<JoinHandle<()>>,
     /// The resolution or the planning in progress.
@@ -81,6 +84,7 @@ impl Engine {
             tx,
             handle,
             pause: watch::channel(false).0,
+            left_out: watch::Sender::default(),
             cancel: CancellationToken::new(),
             run: None,
             query: None,
@@ -138,22 +142,28 @@ impl Engine {
                 plan,
                 settings,
                 only,
+                left_out,
             } => {
                 if let Some(previous) = self.run.take() {
                     previous.abort();
                 }
                 self.cancel = CancellationToken::new();
                 let _ = self.pause.send(false);
+                self.left_out.send_replace(left_out);
                 let run = run::Run {
                     client: self.client.clone(),
                     tx: self.tx.clone(),
                     pause: self.pause.subscribe(),
+                    left_out: self.left_out.subscribe(),
                     cancel: self.cancel.clone(),
                     resolved,
                     plan,
                     settings,
                 };
                 self.run = Some(self.handle.spawn(run.execute(only)));
+            }
+            Command::LeaveOut(left_out) => {
+                self.left_out.send_replace(left_out);
             }
             Command::Pause => {
                 let _ = self.pause.send(true);

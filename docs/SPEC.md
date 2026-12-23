@@ -343,7 +343,8 @@ Both front ends show the same six panels, fed from the same `AppState`:
 
 Keys: `Tab`/`Shift-Tab` move focus between panels, `Enter` activates (resolve
 in Target, edit in Settings, show details in Queue), `↑↓` navigate, `s` start,
-`p` pause/resume, `c` cancel (confirmation), `r` retry failed, `?` help
+`p` pause/resume, `c` cancel (confirmation), `r` retry failed, `x` leave the
+selected item of the queue out, `?` help
 overlay, `/` search (5.3), `q` quit (confirmation while running).
 Full-resolution runs open a confirmation dialog with the time estimate.
 

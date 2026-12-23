@@ -758,3 +758,52 @@ async fn a_download_enters_the_library() {
     assert_eq!(h.app.state.library.scan, Lookup::Idle);
     assert_eq!(server.received_requests().await.unwrap().len(), asked);
 }
+
+#[tokio::test]
+async fn items_left_out_are_not_downloaded() {
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(settings(&server, out.path()));
+    ready(&mut h, "cb327110547").await;
+    let leave_out = |items: &[usize], out| Action::LeaveOut {
+        items: items.to_vec(),
+        out,
+    };
+    h.act(leave_out(&[0, 1], true));
+    h.act(Action::Start);
+    assert_eq!(h.app.state.run.phase, Phase::Ready, "nothing to download");
+
+    h.act(leave_out(&[1], false));
+    assert_eq!(h.app.state.plan.as_ref().unwrap().estimate.items, 1);
+    // Another variant keeps the choice.
+    h.act(Action::SetVariant(VariantSpec::MedRes));
+    h.act(Action::SetVariant(VariantSpec::HighRes));
+    assert_eq!(h.app.state.plan.as_ref().unwrap().estimate.items, 1);
+    run(&mut h).await;
+    let state = &h.app.state;
+    assert_eq!(state.run.phase, Phase::Finished);
+    assert_eq!(state.run.items[0].status, ItemStatus::Pending);
+    assert_eq!(state.run.items[1].status, ItemStatus::Done);
+    let progress = &state.run.progress;
+    assert_eq!((progress.items_done, progress.items_total), (1, 1));
+    assert_eq!((progress.views_done, progress.views_total), (8, Some(8)));
+    let target = out.path().join("cb327110547 - Les Belles images");
+    assert!(!target.join("1921/1921-11-03 bpt6k961263c").exists());
+
+    // The job remembers it; another target does not.
+    h.act(Action::OpenJob(target.join("job.json")));
+    h.wait_until(|a| a.state.run.phase == Phase::Ready).await;
+    assert_eq!(h.app.state.left_out.len(), 1);
+    ready(&mut h, "cb327110547").await;
+    assert!(h.app.state.left_out.is_empty());
+
+    // During a run, for what has not started.
+    h.act(Action::Start);
+    h.wait_until(|a| a.state.run.current == Some(0)).await;
+    h.act(leave_out(&[0, 1], true));
+    h.wait_until(|a| !a.state.run.phase.is_active()).await;
+    let run = &h.app.state.run;
+    assert_eq!(run.items[0].status, ItemStatus::Done);
+    assert_eq!(run.items[1].status, ItemStatus::Pending);
+    assert_eq!(run.progress.items_total, 1);
+}

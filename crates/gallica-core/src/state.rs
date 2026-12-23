@@ -1,6 +1,7 @@
 //! The application state: everything a front end needs to draw.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,9 @@ pub struct AppState {
     pub settings: Settings,
     /// What a run would download, once planned.
     pub plan: Option<Arc<Plan>>,
+    /// The documents of the plan the user does not want. By ARK: they stay
+    /// out when the plan is built again.
+    pub left_out: HashSet<Ark>,
     /// The current or last run.
     pub run: Run,
     /// The searches, which go on beside the rest.
@@ -34,6 +38,21 @@ pub struct AppState {
     pub library: LibraryState,
     /// Set once the user asked to quit.
     pub quit: bool,
+}
+
+impl AppState {
+    /// `true` when the user does not want an item of the plan.
+    pub fn is_left_out(&self, item: &PlanItem) -> bool {
+        self.left_out.contains(&item.ark)
+    }
+
+    /// What to show as the state of an item.
+    pub fn status_label(&self, item: &PlanItem) -> Cow<'static, str> {
+        match self.run.items.get(item.id).map(|it| it.status) {
+            Some(ItemStatus::Pending) | None if self.is_left_out(item) => t!("left out"),
+            status => status.unwrap_or_default().label(),
+        }
+    }
 }
 
 /// The target input and its resolution.

@@ -107,3 +107,8 @@ _version: 1
 "line %{line}: %{error}": "строка %{line}: %{error}"
 "the file exists already": "файл уже существует"
 "this is not a backup of a library": "это не резервная копия библиотеки"
+"left out": "исключён"
+"Every item is left out of the download": "Все элементы исключены из загрузки"
+"A run is in progress; cancel it before deleting a document": "Идёт загрузка; отмените её, прежде чем удалять документ"
+"%{folder} is not the folder of %{ark} any more: scan the library again": "%{folder} больше не папка %{ark}: просканируйте библиотеку заново"
+"Could not delete %{folder}: %{error}": "Не удалось удалить %{folder}: %{error}"

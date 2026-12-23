@@ -107,3 +107,8 @@ _version: 1
 "line %{line}: %{error}": "línea %{line}: %{error}"
 "the file exists already": "el archivo ya existe"
 "this is not a backup of a library": "esto no es una copia de seguridad de una biblioteca"
+"left out": "excluido"
+"Every item is left out of the download": "Todos los elementos están excluidos de la descarga"
+"A run is in progress; cancel it before deleting a document": "Hay una descarga en curso; cancélela antes de eliminar un documento"
+"%{folder} is not the folder of %{ark} any more: scan the library again": "%{folder} ya no es la carpeta de %{ark}: analice de nuevo la biblioteca"
+"Could not delete %{folder}: %{error}": "No se pudo eliminar %{folder}: %{error}"
