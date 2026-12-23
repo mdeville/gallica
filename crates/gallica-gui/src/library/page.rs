@@ -158,12 +158,7 @@ pub(super) fn page_card(
                 });
             }
             ui.horizontal(|ui| {
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut view.new_tag)
-                        .hint_text(t!("new tag"))
-                        .desired_width(140.0),
-                );
-                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                let (field, entered) = widgets::entry(ui, &mut view.new_tag, &t!("new tag"), 140.0);
                 let typed = !view.new_tag.trim().is_empty();
                 let button = ui.add_enabled(typed, egui::Button::new(t!("Tag it")));
                 if (entered || button.clicked()) && typed {

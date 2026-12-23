@@ -18,14 +18,8 @@ pub(super) fn search_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
     egui::Panel::top("library search").show(ui, |ui| {
         ui.add_space(4.0);
         let mut submitted = false;
-        // Returns whether Enter was pressed in it.
         let field = |ui: &mut Ui, text: &mut String, hint: &str, width: f32| {
-            let field = ui.add(
-                egui::TextEdit::singleline(text)
-                    .hint_text(hint)
-                    .desired_width(width),
-            );
-            field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+            widgets::entry(ui, text, hint, width).1
         };
         let form = &mut view.form;
         ui.horizontal(|ui| {
@@ -219,14 +213,10 @@ pub(super) fn collection_field(
     name: &mut String,
     collections: &[CollectionEntry],
 ) -> Option<String> {
-    let field = ui.add(
-        egui::TextEdit::singleline(name)
-            .hint_text(t!("collection, new or not"))
-            .desired_width(140.0),
-    );
+    let (_, entered) = widgets::entry(ui, name, &t!("collection, new or not"), 140.0);
     let mut chosen = None;
     ui.add_enabled_ui(!collections.is_empty(), |ui| {
-        ui.menu_button("⏷", |ui| {
+        let arrow = ui.menu_button("⏷", |ui| {
             for collection in collections {
                 if ui.button(&collection.name).clicked() {
                     ui.close();
@@ -234,8 +224,11 @@ pub(super) fn collection_field(
                 }
             }
         });
+        arrow
+            .response
+            .on_hover_text(t!("Choose a collection"))
+            .on_disabled_hover_text(t!("There is no collection yet"));
     });
-    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     let typed = !name.trim().is_empty();
     if (ui
         .add_enabled(typed, egui::Button::new(t!("Add")))

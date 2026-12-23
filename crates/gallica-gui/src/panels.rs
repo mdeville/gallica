@@ -1,7 +1,6 @@
 //! The panels, built with egui.
 
 use std::path::PathBuf;
-use std::sync::mpsc;
 
 use egui::{Color32, RichText, Ui};
 use egui_extras::Column;
@@ -140,13 +139,11 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(t!("Target"));
             let busy = app.core.state.run.phase.is_active();
-            let response = ui.add_enabled(
-                !busy,
-                egui::TextEdit::singleline(&mut app.gui.buffers.target)
-                    .hint_text("https://gallica.bnf.fr/ark:/12148/… or bpt6k…")
-                    .desired_width(ui.available_width() - 180.0),
-            );
-            let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let width = ui.available_width() - 180.0;
+            let hint = "https://gallica.bnf.fr/ark:/12148/… or bpt6k…";
+            let target = &mut app.gui.buffers.target;
+            let field = ui.add_enabled_ui(!busy, |ui| widgets::entry(ui, target, hint, width));
+            let (_, submitted) = field.inner;
             if (ui
                 .add_enabled(!busy, egui::Button::new(t!("Resolve")))
                 .clicked()
@@ -583,13 +580,8 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
                     let width = (ui.available_width() - 80.0).max(200.0);
                     let mut line = |ui: &mut Ui, label: &str, text: &mut String, hint: &str| {
                         ui.label(label);
-                        let field = ui.add(
-                            egui::TextEdit::singleline(text)
-                                .hint_text(hint)
-                                .desired_width(width),
-                        );
-                        submitted |=
-                            field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let (field, entered) = widgets::entry(ui, text, hint, width);
+                        submitted |= entered;
                         ui.end_row();
                         field
                     };
@@ -786,31 +778,21 @@ fn language_name(app: &GuiApp, language: lang::Language) -> String {
 }
 
 fn pick_folder(app: &mut GuiApp) {
-    let (tx, rx) = mpsc::channel();
     let start = app.core.state.settings.output_dir.clone();
-    app.handle.spawn(async move {
-        let picked = rfd::AsyncFileDialog::new()
-            .set_directory(&start)
-            .pick_folder()
-            .await
-            .map(|f| f.path().to_path_buf());
-        let _ = tx.send(picked);
+    app.gui.folder_picker.open(&app.handle, async move {
+        let dialog = rfd::AsyncFileDialog::new().set_directory(&start);
+        let folder = dialog.pick_folder().await?;
+        Some(folder.path().to_path_buf())
     });
-    app.gui.folder_picker = Some(rx);
 }
 
 fn pick_job(app: &mut GuiApp) {
-    let (tx, rx) = mpsc::channel();
     let start = app.core.state.settings.output_dir.clone();
     let filter = t!("job file").into_owned();
-    app.handle.spawn(async move {
-        let picked = rfd::AsyncFileDialog::new()
+    app.gui.job_picker.open(&app.handle, async move {
+        let dialog = rfd::AsyncFileDialog::new()
             .set_directory(&start)
-            .add_filter(filter, &["json"])
-            .pick_file()
-            .await
-            .map(|f| f.path().to_path_buf());
-        let _ = tx.send(picked);
+            .add_filter(filter, &["json"]);
+        Some(dialog.pick_file().await?.path().to_path_buf())
     });
-    app.gui.job_picker = Some(rx);
 }

@@ -172,3 +172,6 @@ _version: 1
 "Delete %{count} documents…": "%{count} Dokumente löschen…"
 "Delete %{documents} documents and their %{pages} pages from the disk? They are deleted for good, with all there is in their folders. Tags and notes are kept, for when they are downloaded again.": "%{documents} Dokumente und ihre %{pages} Seiten von der Festplatte löschen? Sie werden mit dem gesamten Inhalt ihrer Ordner endgültig gelöscht. Schlagwörter und Notizen bleiben für einen erneuten Download erhalten."
 "Select everything, or nothing": "Alles auswählen oder nichts"
+"%{count} pages": "%{count} Seiten"
+"Choose a collection": "Sammlung auswählen"
+"There is no collection yet": "Es gibt noch keine Sammlung"

@@ -30,10 +30,19 @@ pub(super) fn collections_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo
             }
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for collection in collections {
-                    let label = format!("{} ({})", collection.name, format::count(collection.pages));
-                    let selected = view.collection.as_ref() == Some(&collection.name);
-                    if ui.selectable_label(selected, label).clicked() {
-                        todo.push(Todo::Collection(Some(collection.name.clone()), 1));
+                    let name = &collection.name;
+                    let selected = view.collection.as_ref() == Some(name);
+                    let pages = t!("%{count} pages", count = format::count(collection.pages));
+                    let row = widgets::side_row(ui, name, &pages, selected);
+                    row.context_menu(|ui| {
+                        export_buttons(ui, name, view.export.is_open(), todo);
+                        ui.separator();
+                        if ui.button(t!("Delete…")).clicked() {
+                            view.deleting = Some(Deletion::Collection(name.clone()));
+                        }
+                    });
+                    if row.clicked() {
+                        todo.push(Todo::Collection(Some(name.clone()), 1));
                     }
                 }
             });
@@ -48,15 +57,7 @@ pub(super) fn collections_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo
                 if ui.button(t!("Delete…")).clicked() {
                     view.deleting = Some(Deletion::Collection(name.clone()));
                 }
-                let idle = view.export.is_none();
-                for (label, format) in [
-                    (t!("Export as JSON…"), CorpusFormat::Json),
-                    (t!("Export as CSV…"), CorpusFormat::Csv),
-                ] {
-                    if ui.add_enabled(idle, egui::Button::new(label)).clicked() {
-                        todo.push(Todo::Export(name.clone(), format));
-                    }
-                }
+                export_buttons(ui, &name, view.export.is_open(), todo);
             });
         });
         results(
@@ -70,6 +71,19 @@ pub(super) fn collections_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo
             |start| Todo::Collection(Some(name.clone()), start),
         );
     });
+}
+
+/// To write a collection to a file, one dialog at a time.
+fn export_buttons(ui: &mut Ui, name: &str, choosing: bool, todo: &mut Vec<Todo>) {
+    for (label, format) in [
+        (t!("Export as JSON…"), CorpusFormat::Json),
+        (t!("Export as CSV…"), CorpusFormat::Csv),
+    ] {
+        let button = egui::Button::new(label);
+        if ui.add_enabled(!choosing, button).clicked() {
+            todo.push(Todo::Export(name.to_string(), format));
+        }
+    }
 }
 
 pub(super) fn confirm_delete(app: &mut GuiApp, ctx: &egui::Context, todo: &mut Vec<Todo>) {
@@ -131,7 +145,6 @@ pub(super) fn confirm_delete(app: &mut GuiApp, ctx: &egui::Context, todo: &mut V
 }
 
 pub(super) fn pick_export(app: &mut GuiApp, collection: String, format: CorpusFormat) {
-    let (tx, rx) = mpsc::channel();
     let extension = match format {
         CorpusFormat::Csv => "csv",
         CorpusFormat::Json => "json",
@@ -140,19 +153,16 @@ pub(super) fn pick_export(app: &mut GuiApp, collection: String, format: CorpusFo
         "{}.{extension}",
         gallica_core::layout::sanitize(&collection)
     );
-    app.handle.spawn(async move {
-        let picked = rfd::AsyncFileDialog::new()
+    app.gui.library.export.open(&app.handle, async move {
+        let dialog = rfd::AsyncFileDialog::new()
             .set_file_name(name)
-            .add_filter(extension, &[extension])
-            .save_file()
-            .await;
-        let _ = tx.send(picked.map(|file| LibraryRequest::ExportCollection {
+            .add_filter(extension, &[extension]);
+        Some(LibraryRequest::ExportCollection {
             collection,
             format,
-            file: file.path().to_path_buf(),
+            file: dialog.save_file().await?.path().to_path_buf(),
             // The dialog asked.
             overwrite: true,
-        }));
+        })
     });
-    app.gui.library.export = Some(rx);
 }

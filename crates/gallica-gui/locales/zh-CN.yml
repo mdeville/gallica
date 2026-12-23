@@ -172,3 +172,6 @@ _version: 1
 "Delete %{count} documents…": "删除 %{count} 个文档…"
 "Delete %{documents} documents and their %{pages} pages from the disk? They are deleted for good, with all there is in their folders. Tags and notes are kept, for when they are downloaded again.": "从磁盘删除 %{documents} 个文档及其 %{pages} 页？它们及其文件夹中的全部内容将被永久删除。标签和笔记会保留，以便重新下载时使用。"
 "Select everything, or nothing": "全选或全不选"
+"%{count} pages": "%{count} 页"
+"Choose a collection": "选择收藏集"
+"There is no collection yet": "还没有收藏集"

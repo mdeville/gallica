@@ -12,6 +12,7 @@ mod library;
 mod list;
 mod menu;
 mod panels;
+mod picker;
 mod queue;
 mod state;
 mod thumbs;

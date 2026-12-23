@@ -1,8 +1,10 @@
 //! Small pieces that several views share.
 
-use egui::{Key, Modifiers, Ui};
+use egui::{Key, Modifiers, Response, Ui};
 use gallica_core::format;
 use rust_i18n::t;
+
+use crate::gallery::SMALL;
 
 /// Asks a question over the rest. Returns the answer once there is one.
 /// Escape says no; Enter says yes, unless `deletes`: what does not come back
@@ -73,4 +75,34 @@ pub fn pager(
         turn = Some(Turn::Next);
     }
     turn
+}
+
+/// A field of one line. Returns it, and whether Enter was pressed in it.
+pub fn entry(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> (Response, bool) {
+    let field = egui::TextEdit::singleline(text).hint_text(hint);
+    let field = ui.add(field.desired_width(width));
+    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    (field, entered)
+}
+
+/// A row of the list at the left of a view: a name, and smaller details
+/// under it.
+pub fn side_row(ui: &mut Ui, name: &str, details: &str, selected: bool) -> Response {
+    let style = ui.style();
+    let visuals = &style.visuals;
+    let (color, weak) = if selected {
+        let color = visuals.selection.stroke.color;
+        (color, color)
+    } else {
+        (visuals.text_color(), visuals.weak_text_color())
+    };
+    let plain = egui::TextFormat::simple(egui::TextStyle::Body.resolve(style), color);
+    let small = egui::FontId::proportional(SMALL);
+    let weak = egui::TextFormat::simple(small, weak);
+    let mut lines = egui::text::LayoutJob::default();
+    lines.append(name, 0.0, plain);
+    lines.append(&format!("\n{details}"), 0.0, weak);
+    let button = egui::Button::selectable(selected, lines).wrap();
+    let layout = egui::Layout::top_down_justified(egui::Align::Min);
+    ui.with_layout(layout, |ui| ui.add(button)).inner
 }

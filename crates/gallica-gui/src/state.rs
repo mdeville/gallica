@@ -2,12 +2,12 @@
 
 use rust_i18n::t;
 use std::path::PathBuf;
-use std::sync::mpsc;
 
 use gallica_core::{AppState, Confirm, SearchForm, VariantSpec, format};
 
 use crate::library::LibraryView;
 use crate::list::Selection;
+use crate::picker::Picker;
 use crate::thumbs::Thumbnails;
 
 /// Width suggested for the `width:<px>` variant.
@@ -113,10 +113,10 @@ pub struct GuiState {
     pub mcp: Option<gallica_mcp::http::Running>,
     /// Log panel expanded.
     pub show_log: bool,
-    /// Result channel of a folder picker in progress.
-    pub folder_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
-    /// Result channel of a job file picker in progress.
-    pub job_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
+    /// The dialog to choose the output folder.
+    pub folder_picker: Picker<PathBuf>,
+    /// The dialog to choose a job file.
+    pub job_picker: Picker<PathBuf>,
     /// Small images of the pages, for all the views.
     pub thumbnails: Thumbnails,
     /// The library.

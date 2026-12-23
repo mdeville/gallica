@@ -2,6 +2,7 @@
 //! laid out as a download leaves them.
 
 use std::path::Path;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
@@ -243,14 +244,14 @@ fn browses_reads_and_annotates() {
     gui.field("collection, new or not", "Corpus");
     gui.click("Add");
     gui.click("Collections");
-    gui.click("Corpus (1)");
+    gui.click("Corpus\n1 pages");
     gui.click("Select all");
     gui.click("Take 1 out of the collection");
-    gui.click("Corpus (0)");
+    gui.click("Corpus\n0 pages");
     gui.until_shown("No result");
     gui.click("Delete…");
     gui.click("Yes");
-    gui.until("deleted", |h| h.query_by_label("Corpus (0)").is_none());
+    gui.until("deleted", |h| h.query_by_label("Corpus\n0 pages").is_none());
 }
 
 #[test]
@@ -492,4 +493,48 @@ fn a_result_of_the_catalogue_becomes_the_target() {
     assert!(app.gui.buffers.target.ends_with(ISSUE));
     assert_eq!(app.core.state.target.input, app.gui.buffers.target);
     assert!(!app.gui.search.open);
+}
+
+#[test]
+fn the_menus_beside_the_library() {
+    use egui::{Modifiers, PointerButton};
+    let root = tempfile::tempdir().unwrap();
+    downloaded(root.path());
+    let mut gui = Gui::new(root.path());
+    gui.click("Scan the folder");
+    let title = "Les Belles images\n1921  ·  1 documents, 3 pages  ·  1 incomplete";
+    gui.until_shown(title);
+
+    // Nothing is deleted during a run, and the entry says why.
+    let place = |gui: &Gui, label: &str| gui.harness.get_by_label(label).rect().center();
+    let phase = |gui: &mut Gui, phase| gui.harness.state_mut().core.state.run.phase = phase;
+    phase(&mut gui, gallica_core::Phase::Paused);
+    let at = place(&gui, title);
+    gui.press(at, PointerButton::Secondary, Modifiers::NONE);
+    gui.until_shown("Delete…");
+    gui.harness.hover_at(place(&gui, "Delete…"));
+    gui.until_shown("A run is in progress");
+    phase(&mut gui, gallica_core::Phase::Idle);
+    gui.harness.key_press(Key::Escape);
+    gui.harness.step();
+
+    // A collection is deleted from the list.
+    let pages = vec![PageSelection {
+        ark: Ark::new(ISSUE).unwrap(),
+        views: vec![2],
+    }];
+    let collect = LibraryRequest::Collect {
+        collection: "Corpus".into(),
+        pages,
+        remove: false,
+    };
+    gui.harness.state_mut().dispatch(Action::Library(collect));
+    gui.click("Collections");
+    gui.until_shown("Corpus\n1 pages");
+    let at = place(&gui, "Corpus\n1 pages");
+    gui.press(at, PointerButton::Secondary, Modifiers::NONE);
+    gui.until_shown("Export as CSV…");
+    gui.click("Delete…");
+    gui.click("Yes");
+    gui.until("deleted", |h| h.query_by_label("Corpus\n1 pages").is_none());
 }

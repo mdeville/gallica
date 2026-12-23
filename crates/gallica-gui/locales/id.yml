@@ -172,3 +172,6 @@ _version: 1
 "Delete %{count} documents…": "Hapus %{count} dokumen…"
 "Delete %{documents} documents and their %{pages} pages from the disk? They are deleted for good, with all there is in their folders. Tags and notes are kept, for when they are downloaded again.": "Hapus %{documents} dokumen dan %{pages} halamannya dari disk? Semuanya dihapus permanen beserta seluruh isi foldernya. Tag dan catatan disimpan untuk saat diunduh lagi."
 "Select everything, or nothing": "Pilih semua, atau tidak sama sekali"
+"%{count} pages": "%{count} halaman"
+"Choose a collection": "Pilih koleksi"
+"There is no collection yet": "Belum ada koleksi"

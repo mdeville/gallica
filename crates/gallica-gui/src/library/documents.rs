@@ -78,16 +78,6 @@ fn title_row(
     deleting: &mut Option<Deletion>,
     todo: &mut Vec<Todo>,
 ) {
-    let mut lines = egui::text::LayoutJob::default();
-    let style = ui.style();
-    let color = style.visuals.text_color();
-    let strong = egui::TextFormat::simple(egui::TextStyle::Body.resolve(style), color);
-    let weak = egui::TextFormat::simple(
-        egui::FontId::proportional(SMALL),
-        style.visuals.weak_text_color(),
-    );
-    let untitled = t!("(no title)");
-    lines.append(title.title.as_deref().unwrap_or(&untitled), 0.0, strong);
     let mut details = title.years.map(format::years).unwrap_or_default();
     if !details.is_empty() {
         details.push_str("  ·  ");
@@ -101,23 +91,20 @@ fn title_row(
         details.push_str("  ·  ");
         details.push_str(&t!("%{count} incomplete", count = title.incomplete));
     }
-    lines.append(&format!("\n{details}"), 0.0, weak);
-    let button = egui::Button::selectable(selected, lines).wrap();
-    let row = ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-        ui.add(button)
-    });
+    let untitled = t!("(no title)");
+    let name = title.title.as_deref().unwrap_or(&untitled);
+    let row = widgets::side_row(ui, name, &details, selected);
     if let Ok(ark) = Ark::new(title.ark.clone()) {
-        row.inner.context_menu(|ui| {
+        row.context_menu(|ui| {
             target_button(ui, &ark, running, todo);
             menu::links(ui, &[&ark]);
             ui.separator();
-            let delete = egui::Button::new(t!("Delete…"));
-            if ui.add_enabled(!running, delete).clicked() {
+            if menu::delete(ui, &t!("Delete…"), running) {
                 *deleting = Some(Deletion::Title(title.clone()));
             }
         });
     }
-    if row.inner.clicked() {
+    if row.clicked() {
         todo.push(Todo::Title(title.clone()));
     }
 }
@@ -202,7 +189,7 @@ fn document_menu(
         1 => t!("Delete…"),
         count => t!("Delete %{count} documents…", count = count),
     };
-    if ui.add_enabled(!running, egui::Button::new(label)).clicked() {
+    if menu::delete(ui, &label, running) {
         let documents = documents.iter().map(|d| (*d).clone()).collect();
         *deleting = Some(Deletion::Documents(documents));
     }
@@ -214,6 +201,7 @@ fn target_button(ui: &mut Ui, ark: &Ark, running: bool, todo: &mut Vec<Todo>) {
     if ui
         .add_enabled(!running, button)
         .on_hover_text(t!("Look it up on Gallica, to download what is missing"))
+        .on_disabled_hover_text(t!("A run is in progress"))
         .clicked()
     {
         todo.push(Todo::Target(ark.clone()));

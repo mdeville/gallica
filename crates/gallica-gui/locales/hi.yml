@@ -172,3 +172,6 @@ _version: 1
 "Delete %{count} documents…": "%{count} दस्तावेज़ हटाएँ…"
 "Delete %{documents} documents and their %{pages} pages from the disk? They are deleted for good, with all there is in their folders. Tags and notes are kept, for when they are downloaded again.": "%{documents} दस्तावेज़ और उनके %{pages} पृष्ठ डिस्क से हटाएँ? वे अपने फ़ोल्डरों की सारी सामग्री सहित हमेशा के लिए हटा दिए जाएँगे। टैग और टिप्पणियाँ दोबारा डाउनलोड के लिए रखी जाती हैं।"
 "Select everything, or nothing": "सब चुनें, या कुछ नहीं"
+"%{count} pages": "%{count} पृष्ठ"
+"Choose a collection": "संग्रह चुनें"
+"There is no collection yet": "अभी कोई संग्रह नहीं है"

@@ -22,6 +22,14 @@ pub fn links(ui: &mut Ui, arks: &[&Ark]) {
     }
 }
 
+/// Deletes files, which waits for the end of a run. Returns `true` when it is
+/// chosen.
+pub fn delete(ui: &mut Ui, label: &str, running: bool) -> bool {
+    ui.add_enabled(!running, egui::Button::new(label))
+        .on_disabled_hover_text(t!("A run is in progress"))
+        .clicked()
+}
+
 /// Shows a folder in the file manager of the system.
 pub fn open_folder(dir: &Path) {
     let program = if cfg!(windows) {

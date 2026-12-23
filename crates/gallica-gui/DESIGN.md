@@ -24,7 +24,10 @@ differ from the code, the code is right.
 | One page, to zoom and move | `Viewer` | `viewer.rs` |
 | A question | `widgets::confirm` | `widgets.rs` |
 | Which results, previous and next | `widgets::pager` | `widgets.rs` |
-| Entries about documents in a context menu | `menu::links`, `menu::open_folder` | `menu.rs` |
+| A field that Enter submits | `widgets::entry` | `widgets.rs` |
+| A row of the list at the left | `widgets::side_row` | `widgets.rs` |
+| Entries about documents in a context menu | `menu::links`, `menu::open_folder`, `menu::delete` | `menu.rs` |
+| A file dialog of the system | `Picker` | `picker.rs` |
 | Images read in the background | `Thumbnails` | `thumbs.rs` |
 
 To make something the target of a download, call `GuiApp::set_target`.
@@ -118,7 +121,9 @@ that is only a symbol needs a tooltip.
 - Space of 4 points at the edges of a bar, 8 between groups.
 - Forms are a `Grid` of two columns, label and field, with a spacing of 8 × 6.
   Fields are 160 points wide in the settings, 140 beside a button.
-- Enter in a field does the same as the button beside it.
+- Enter in a field does the same as the button beside it (`widgets::entry`).
+- The lists at the left of the library are rows of a name, and under it weak
+  details (`widgets::side_row`), with a context menu.
 - While waiting, a spinner. When there is nothing, a weak line that says what
   to do.
 
@@ -130,9 +135,4 @@ that is only a symbol needs a tooltip.
 
 ## Not there yet
 
-- "Delete…" is disabled during a run without saying why, and the `⏷` of the
-  collections has no tooltip.
-- The fields that submit with Enter, the file dialogs, and the lists on the
-  left of the library (titles, collections) are each written where they are
-  used.
 - The light mode was never looked at, `YELLOW` on white in particular.

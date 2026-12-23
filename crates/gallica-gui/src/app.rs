@@ -162,26 +162,12 @@ impl GuiApp {
         if self.gui.mcp.as_ref().is_some_and(|mcp| mcp.is_finished()) {
             self.gui.mcp = None;
         }
-        if let Some(rx) = &self.gui.folder_picker {
-            match rx.try_recv() {
-                Ok(Some(path)) => {
-                    self.gui.folder_picker = None;
-                    self.gui.buffers.output_dir = path.display().to_string();
-                    self.dispatch(Action::SetOutputDir(path));
-                }
-                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.gui.folder_picker = None,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
+        if let Some(path) = self.gui.folder_picker.take() {
+            self.gui.buffers.output_dir = path.display().to_string();
+            self.dispatch(Action::SetOutputDir(path));
         }
-        if let Some(rx) = &self.gui.job_picker {
-            match rx.try_recv() {
-                Ok(Some(path)) => {
-                    self.gui.job_picker = None;
-                    self.dispatch(Action::OpenJob(path));
-                }
-                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.gui.job_picker = None,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
+        if let Some(path) = self.gui.job_picker.take() {
+            self.dispatch(Action::OpenJob(path));
         }
     }
 

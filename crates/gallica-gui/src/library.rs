@@ -5,7 +5,6 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Key, RichText, Ui, Vec2};
@@ -24,6 +23,7 @@ use crate::app::GuiApp;
 use crate::gallery::{Gallery, Page, SMALL};
 use crate::list::{List, Selection};
 use crate::panels::{GREEN, RED, YELLOW};
+use crate::picker::Picker;
 use crate::thumbs::{Thumbnail, Thumbnails};
 use crate::viewer::Viewer;
 use crate::widgets::{self, Turn};
@@ -182,8 +182,8 @@ pub struct LibraryView {
     opening: Option<(Ark, u32)>,
     /// The page read was opened from the downloads, to go back there.
     from_downloads: bool,
-    /// Where to export a collection, once chosen.
-    export: Option<mpsc::Receiver<Option<LibraryRequest>>>,
+    /// The dialog to choose where to export a collection.
+    export: Picker<LibraryRequest>,
 }
 
 impl Default for LibraryView {
@@ -214,7 +214,7 @@ impl Default for LibraryView {
             refreshed: None,
             opening: None,
             from_downloads: false,
-            export: None,
+            export: Picker::default(),
         }
     }
 }
@@ -316,20 +316,8 @@ pub fn library(app: &mut GuiApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     enter(app);
     app.gui.library.images.poll(&ctx);
-    let exported = app
-        .gui
-        .library
-        .export
-        .as_ref()
-        .and_then(|rx| match rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => None,
-            answer => Some(answer.ok().flatten()),
-        });
-    if let Some(request) = exported {
-        app.gui.library.export = None;
-        if let Some(request) = request {
-            app.dispatch(Action::Library(request));
-        }
+    if let Some(request) = app.gui.library.export.take() {
+        app.dispatch(Action::Library(request));
     }
 
     let mut todo = vec![];
