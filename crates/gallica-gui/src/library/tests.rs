@@ -181,12 +181,18 @@ impl Gui {
         self.harness.step();
     }
 
-    fn card(&self) -> Option<&PageCard> {
-        let asked = self.harness.state().core.state.library.get(Topic::Page)?;
-        match asked.answer.as_ref()? {
-            LibraryAnswer::Page(card) if !asked.running => Some(card),
-            _ => None,
+    /// The page shown, once nothing more is asked about it: a change asks
+    /// for it again.
+    fn card(&mut self) -> &PageCard {
+        fn answered<'a>(h: &'a Harness<'static, GuiApp>) -> Option<&'a PageCard> {
+            let asked = h.state().core.state.library.get(Topic::Page)?;
+            match asked.answer.as_ref()? {
+                LibraryAnswer::Page(card) if !asked.running => Some(card),
+                _ => None,
+            }
         }
+        self.until("the page", |h| answered(h).is_some());
+        answered(&self.harness).unwrap()
     }
 }
 
@@ -234,12 +240,12 @@ fn browses_reads_and_annotates() {
             .is_some_and(|p| p.1 == 3)
     });
     gui.until("its text", |h| h.query_by_label("trois").is_some());
-    assert_eq!(gui.card().unwrap().note, None);
+    assert_eq!(gui.card().note, None);
     gui.click("◀ Previous");
     gui.until("the note", |h| {
         h.state().gui.library.note.saved == "à revoir"
     });
-    assert_eq!(gui.card().unwrap().tags, ["Moyen Âge"]);
+    assert_eq!(gui.card().tags, ["Moyen Âge"]);
 
     // Found, gathered in a collection, taken out of it.
     gui.click("Search the pages");
