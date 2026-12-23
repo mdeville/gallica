@@ -2,27 +2,25 @@
 
 use std::path::PathBuf;
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 use egui_extras::Column;
 use gallica_core::{
-    Action, Confirm, DocumentKind, LogLevel, Lookup, Phase, SearchPage, TargetStatus, VariantSpec,
-    format, lang,
+    Action, Confirm, DocumentKind, LogLevel, Lookup, Phase, SearchPage, TargetStatus, Theme,
+    VariantSpec, format, lang,
 };
 use rust_i18n::t;
 
 use crate::app::{GuiApp, warn};
 use crate::list::{List, Selection};
+use crate::theme::Tone;
 use crate::{menu, widgets};
-
-pub const GREEN: Color32 = Color32::from_rgb(0x3c, 0xb0, 0x43);
-pub const YELLOW: Color32 = Color32::from_rgb(0xd9, 0xa4, 0x00);
-pub const RED: Color32 = Color32::from_rgb(0xd3, 0x3c, 0x3c);
-pub const BLUE: Color32 = Color32::from_rgb(0x3a, 0x7b, 0xd5);
 
 /// File and Help menus.
 pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
     egui::Panel::top("menu").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
+            // Menus are tighter than that by default.
+            ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
             let open = app.gui.library.open;
             for (library, label) in [(false, t!("Downloads")), (true, t!("Library"))] {
                 if ui.selectable_label(open == library, label).clicked() {
@@ -99,6 +97,25 @@ pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
                     }
                 }
             });
+            ui.menu_button(t!("Theme"), |ui| {
+                for (theme, label) in [
+                    (None, t!("System")),
+                    (Some(Theme::Light), t!("Light")),
+                    (Some(Theme::Dark), t!("Dark")),
+                ] {
+                    let chosen = app.core.state.settings.theme == theme;
+                    let mut choice = ui.radio(chosen, label);
+                    if theme.is_none() {
+                        choice = choice.on_hover_text(t!(
+                            "Light or dark as the system is; dark where it does not say, as on Linux"
+                        ));
+                    }
+                    if choice.clicked() {
+                        ui.close();
+                        app.set_theme(ui.ctx(), theme);
+                    }
+                }
+            });
             ui.menu_button(t!("Help"), |ui| {
                 if ui.button(t!("Keys and panels")).clicked() {
                     ui.close();
@@ -125,7 +142,7 @@ pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
                     ui.label(RichText::new(text).small()).on_hover_text(t!(
                         "AI assistants reach the tools of this application at this address. File > Stop MCP server ends it."
                     ));
-                    ui.colored_label(GREEN, "●");
+                    ui.colored_label(Tone::Good.of(ui), "●");
                 });
             }
         });
@@ -139,7 +156,7 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(t!("Target"));
             let busy = app.core.state.run.phase.is_active();
-            let width = ui.available_width() - 180.0;
+            let width = widgets::width_beside(ui, &[&t!("Resolve"), &t!("🔍 Search…")]);
             let hint = "https://gallica.bnf.fr/ark:/12148/… or bpt6k…";
             let target = &mut app.gui.buffers.target;
             let field = ui.add_enabled_ui(!busy, |ui| widgets::entry(ui, target, hint, width));
@@ -176,13 +193,13 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
                 }
                 TargetStatus::Resolved => {
                     if let Some(r) = &state.target.resolved {
-                        ui.colored_label(GREEN, "✔");
+                        ui.colored_label(Tone::Good.of(ui), "✔");
                         ui.label(RichText::new(r.title().unwrap_or(&t!("(no title)"))).strong());
                         ui.label(RichText::new(r.summary()).weak());
                     }
                 }
                 TargetStatus::Failed(e) => {
-                    ui.colored_label(RED, format!("✖ {e}"));
+                    ui.colored_label(Tone::Bad.of(ui), format!("✖ {e}"));
                 }
             }
         });
@@ -251,7 +268,7 @@ fn details(app: &GuiApp, ui: &mut Ui) {
                 match e.minimum {
                     Some(d) if d.as_secs() > 0 => {
                         ui.colored_label(
-                            YELLOW,
+                            Tone::Care.of(ui),
                             t!("%{time} (BnF quotas)", time = format::duration(d)),
                         );
                     }
@@ -423,7 +440,7 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
     });
     if !app.core.state.settings.has_contact() {
         ui.colored_label(
-            RED,
+            Tone::Bad.of(ui),
             t!("A contact address is required: it is sent to Gallica with every request."),
         );
     }
@@ -457,8 +474,8 @@ pub fn bottom_panel(app: &mut GuiApp, ui: &mut Ui) {
                                     ui.visuals().weak_text_color()
                                 }
                                 LogLevel::Info => ui.visuals().text_color(),
-                                LogLevel::Warn => YELLOW,
-                                LogLevel::Error => RED,
+                                LogLevel::Warn => Tone::Care.of(ui),
+                                LogLevel::Error => Tone::Bad.of(ui),
                             };
                             ui.colored_label(color, entry.line());
                         }
@@ -518,14 +535,13 @@ fn progress(app: &mut GuiApp, ui: &mut Ui) {
             app.dispatch(Action::RetryFailed);
         }
     });
-    let bar = egui::ProgressBar::new(fraction).text(text);
-    let bar = match app.core.state.run.phase {
-        Phase::Running => bar.fill(GREEN),
-        Phase::Paused => bar.fill(YELLOW),
-        Phase::Failed(_) => bar.fill(RED),
-        _ => bar,
+    let tone = match app.core.state.run.phase {
+        Phase::Running => Some(Tone::Good),
+        Phase::Paused => Some(Tone::Care),
+        Phase::Failed(_) => Some(Tone::Bad),
+        _ => None,
     };
-    ui.add(bar);
+    widgets::progress(ui, fraction, ui.available_width(), tone, &text);
 }
 
 /// Confirmation and about windows.
@@ -618,7 +634,7 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
                     || (submitted && !running);
                 match (&window.error, &state.catalogue) {
                     (Some(error), _) => {
-                        ui.colored_label(RED, error);
+                        ui.colored_label(Tone::Bad.of(ui), error);
                     }
                     (None, Lookup::Idle) => {
                         ui.label(RichText::new(t!("All the lines given must match.")).weak());
@@ -628,7 +644,7 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
                         ui.label(t!("Searching…"));
                     }
                     (None, Lookup::Failed(failure)) => {
-                        ui.colored_label(RED, format!("✖ {}", failure.message));
+                        ui.colored_label(Tone::Bad.of(ui), format!("✖ {}", failure.message));
                     }
                     (None, Lookup::Done(page)) => match page.range() {
                         Some((first, last)) => {
@@ -647,7 +663,7 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
                             };
                         }
                         None => {
-                            ui.colored_label(YELLOW, t!("No result"));
+                            ui.colored_label(Tone::Care.of(ui), t!("No result"));
                         }
                     },
                 }

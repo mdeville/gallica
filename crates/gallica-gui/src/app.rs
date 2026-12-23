@@ -4,13 +4,14 @@ use std::sync::mpsc;
 
 use gallica_core::engine::EventReceiver;
 use gallica_core::{
-    Action, App, Confirm, Engine, Event, ItemOutcome, LibraryAnswer, LogBuffer, LogLevel, lang,
+    Action, App, Confirm, Engine, Event, ItemOutcome, LibraryAnswer, LogBuffer, LogLevel, Theme,
+    lang,
 };
 use rust_i18n::t;
 
 use crate::library;
 use crate::state::GuiState;
-use crate::{panels, queue};
+use crate::{panels, queue, theme};
 
 /// The application.
 pub struct GuiApp {
@@ -52,6 +53,7 @@ impl GuiApp {
         });
         let mut app = GuiApp::with_events(core, engine, events, handle, log);
         app.gui.buffers.sync_from(&app.core.state);
+        app.dress(&cc.egui_ctx);
         app.load_font(&cc.egui_ctx, lang::current());
         if let Some(t) = target {
             app.dispatch(Action::SetInput(t));
@@ -80,6 +82,20 @@ impl GuiApp {
             events,
             handle,
         }
+    }
+
+    /// Gives the application its font and its colours.
+    pub fn dress(&mut self, ctx: &egui::Context) {
+        self.gui.fonts.install(ctx);
+        theme::install(ctx);
+        ctx.set_theme(preference(self.core.state.settings.theme));
+    }
+
+    /// Changes the colours of the application; `None` is those of the
+    /// system.
+    pub fn set_theme(&mut self, ctx: &egui::Context, theme: Option<Theme>) {
+        self.dispatch(Action::SetTheme(theme));
+        ctx.set_theme(preference(theme));
     }
 
     /// Changes the language of the application; `None` is the one of the
@@ -285,4 +301,12 @@ impl eframe::App for GuiApp {
 /// Convenience for panels: log a line without going through the engine.
 pub fn warn(app: &mut GuiApp, message: impl Into<String>) {
     app.core.log(LogLevel::Warn, message);
+}
+
+fn preference(theme: Option<Theme>) -> egui::ThemePreference {
+    match theme {
+        None => egui::ThemePreference::System,
+        Some(Theme::Light) => egui::ThemePreference::Light,
+        Some(Theme::Dark) => egui::ThemePreference::Dark,
+    }
 }

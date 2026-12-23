@@ -122,8 +122,8 @@ def record(display, ui, video, over):
 
 
 def demo(ui):
-    ui.click(150, 103)  # the first periodical
-    ui.click(600, 130, 2)  # its second issue
+    ui.click(150, 125)  # the first periodical
+    ui.click(600, 143, 2)  # its second issue
     ui.click(370, 470, 2)  # a page
     for _ in range(2):
         ui.press(KEYS["Right"])
@@ -132,14 +132,14 @@ def demo(ui):
     for button in (4, 4, 4, 5, 5, 5):  # the wheel, in then out
         ui.press(button, 4)
         time.sleep(0.4)
-    ui.click(155, 41)  # Search the pages
-    ui.click(300, 77, 0.3)
+    ui.click(165, 47)  # Search the pages
+    ui.click(300, 95, 0.3)
     ui.type(os.environ.get("DEMO_WORD", "chapeau"), 2.5)
-    ui.click(286, 141)  # Select all
-    ui.click(480, 141, 0.3)  # a new collection
+    ui.click(300, 170)  # Select all
+    ui.click(500, 170, 0.3)  # a new collection
     ui.type("ma collection")
-    ui.click(260, 41)  # Collections
-    ui.click(70, 103, 3)
+    ui.click(275, 47)  # Collections
+    ui.click(70, 125, 3)
 
 
 def main():
@@ -179,8 +179,8 @@ def main():
             time.sleep(4)
             ui = Display(display)
             ui.focus()
-            ui.click(107, 12)  # Library
-            ui.click(WIDTH // 2, 339)  # Scan the folder
+            ui.click(129, 15)  # Library
+            ui.click(WIDTH // 2, 358)  # Scan the folder
             if not (downloads / "library.sqlite").exists():
                 sys.exit("the button that scans the folder has moved")
             time.sleep(float(os.environ.get("DEMO_SCAN_SECONDS", "10")))

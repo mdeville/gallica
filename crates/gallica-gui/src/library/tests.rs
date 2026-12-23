@@ -101,7 +101,7 @@ impl Gui {
             LogBuffer::new(),
         );
         app.gui.library.open = library;
-        let harness = Harness::builder()
+        let mut harness = Harness::builder()
             .with_size([1200.0, 800.0])
             // Some fields of the settings have no name.
             .with_accessibility_check(library)
@@ -112,6 +112,12 @@ impl Gui {
                 },
                 app,
             );
+        let ctx = harness.ctx.clone();
+        harness.state_mut().dress(&ctx);
+        // The font is there from the next frame, and moves everything.
+        for _ in 0..3 {
+            harness.step();
+        }
         Gui {
             harness,
             _runtime: runtime,

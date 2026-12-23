@@ -12,7 +12,7 @@ use crate::job::JobFile;
 use crate::library::{LibraryAnswer, LibraryRequest, ScanProgress, ScanReport};
 use crate::log::LogLevel;
 use crate::search::{SearchPage, SearchRequest, TextMatches, TextSearchRequest};
-use crate::settings::{Settings, VariantSpec};
+use crate::settings::{Settings, Theme, VariantSpec};
 use crate::state::{ItemId, Plan, Resolved};
 
 /// Number of a request to the engine. An answer that does not carry the
@@ -52,6 +52,9 @@ pub enum Action {
     /// Language of the messages, by its code; `None` is the one of the
     /// system. The front end then applies it, see [`crate::lang::apply`].
     SetLanguage(Option<String>),
+    /// Change the colours of the desktop application; `None` is those of the
+    /// system.
+    SetTheme(Option<Theme>),
     /// Build (or rebuild) the plan.
     BuildPlan,
     /// Start the run.

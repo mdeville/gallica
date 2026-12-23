@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, Key, RichText, Ui, Vec2};
+use egui::{Key, RichText, Ui, Vec2};
 use egui_extras::Column;
 use gallica_core::gallica::Ark;
 use gallica_core::library::{
@@ -22,8 +22,8 @@ use rust_i18n::t;
 use crate::app::GuiApp;
 use crate::gallery::{Gallery, Page, SMALL};
 use crate::list::{List, Selection};
-use crate::panels::{GREEN, RED, YELLOW};
 use crate::picker::Picker;
+use crate::theme::{self, Tone};
 use crate::thumbs::{Thumbnail, Thumbnails};
 use crate::viewer::Viewer;
 use crate::widgets::{self, Turn};
@@ -494,11 +494,8 @@ fn top_bar(app: &GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
                 if state.scan.is_running() {
                     let progress = state.progress;
                     let fraction = progress.done as f32 / progress.total.max(1) as f32;
-                    ui.add(
-                        egui::ProgressBar::new(fraction)
-                            .desired_width(160.0)
-                            .text(format!("{}/{}", progress.done, progress.total)),
-                    );
+                    let text = format!("{}/{}", progress.done, progress.total);
+                    widgets::progress(ui, fraction, 160.0, None, &text);
                     ui.label(t!("Scanning…"));
                 } else if ui
                     .button(t!("↻ Scan"))
@@ -521,7 +518,7 @@ fn status_bar(app: &GuiApp, ui: &mut Ui) {
             let change = state.get(Topic::Change);
             match (change.and_then(|c| c.failure.as_ref()), &state.scan) {
                 (Some(failure), _) | (None, Lookup::Failed(failure)) => {
-                    ui.colored_label(RED, &failure.message);
+                    ui.colored_label(Tone::Bad.of(ui), &failure.message);
                 }
                 (None, _) => {
                     if let Some(asked) = change
@@ -529,7 +526,7 @@ fn status_bar(app: &GuiApp, ui: &mut Ui) {
                         && let Some(LibraryAnswer::Count(count)) = asked.answer
                     {
                         ui.colored_label(
-                            GREEN,
+                            Tone::Good.of(ui),
                             t!(
                                 "%{count} pages written to %{file}",
                                 count = format::count(count),
@@ -544,7 +541,7 @@ fn status_bar(app: &GuiApp, ui: &mut Ui) {
                         ));
                         if !report.problems.is_empty() {
                             ui.colored_label(
-                                YELLOW,
+                                Tone::Care.of(ui),
                                 t!("%{count} problems", count = report.problems.len()),
                             )
                             .on_hover_text(report.problems.join("\n"));

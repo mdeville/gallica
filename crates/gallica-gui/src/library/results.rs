@@ -23,7 +23,7 @@ pub(super) fn search_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
         };
         let form = &mut view.form;
         ui.horizontal(|ui| {
-            let width = (ui.available_width() - 120.0).max(200.0);
+            let width = widgets::width_beside(ui, &[&t!("Search")]);
             submitted |= field(
                 ui,
                 &mut form.words,
@@ -60,7 +60,7 @@ pub(super) fn search_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
             }
         }
         if let Some(error) = &form.error {
-            ui.colored_label(RED, error);
+            ui.colored_label(Tone::Bad.of(ui), error);
         }
         ui.add_space(4.0);
     });
@@ -110,7 +110,7 @@ pub(super) fn results(
         return;
     };
     if let Some(failure) = &asked.failure {
-        ui.colored_label(RED, &failure.message);
+        ui.colored_label(Tone::Bad.of(ui), &failure.message);
         return;
     }
     let found: &PageResults = match &asked.answer {
@@ -121,7 +121,7 @@ pub(super) fn results(
         }
     };
     if found.hits.is_empty() {
-        ui.colored_label(YELLOW, t!("No result"));
+        ui.colored_label(Tone::Care.of(ui), t!("No result"));
         // Pages may have been taken out of the last page of results.
         if found.start > 1 {
             todo.push(turn(1));

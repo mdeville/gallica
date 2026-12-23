@@ -15,6 +15,7 @@ mod panels;
 mod picker;
 mod queue;
 mod state;
+mod theme;
 mod thumbs;
 mod viewer;
 mod widgets;

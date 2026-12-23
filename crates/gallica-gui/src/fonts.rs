@@ -68,6 +68,21 @@ impl std::fmt::Debug for Fonts {
 }
 
 impl Fonts {
+    /// Writes with the font of the application, and where it lacks a letter
+    /// or a symbol with those of egui.
+    pub fn install(&mut self, ctx: &egui::Context) {
+        let font = FontData::from_static(include_bytes!("../assets/SourceSans3-Regular.ttf"));
+        self.definitions
+            .font_data
+            .insert("Source Sans 3".into(), Arc::new(font));
+        self.definitions
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, "Source Sans 3".into());
+        ctx.set_fonts(self.definitions.clone());
+    }
+
     /// Whether `language` can be written: it needs no font, or its font is
     /// loaded.
     pub fn has(&self, language: Language) -> bool {

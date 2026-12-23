@@ -77,6 +77,9 @@ The help of the command line (`--help`), the diagnostics of `-v` and what the
 MCP tools describe stay in English. For Chinese and Hindi the GUI borrows a
 font from the system.
 
+The desktop application is dark or light as the system is, or as chosen in its
+Theme menu (`theme = "light"` in the settings).
+
 ### The library
 
 The GUI has it under "Library", at the top left: browse and read the pages,

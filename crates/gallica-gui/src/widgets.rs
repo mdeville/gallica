@@ -1,10 +1,11 @@
 //! Small pieces that several views share.
 
-use egui::{Key, Modifiers, Response, Ui};
+use egui::{Color32, Key, Modifiers, Response, Ui};
 use gallica_core::format;
 use rust_i18n::t;
 
 use crate::gallery::SMALL;
+use crate::theme::{self, Tone};
 
 /// Asks a question over the rest. Returns the answer once there is one.
 /// Escape says no; Enter says yes, unless `deletes`: what does not come back
@@ -85,6 +86,20 @@ pub fn entry(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> (Respons
     (field, entered)
 }
 
+/// The width that is left to a field when these buttons are beside it: their
+/// texts have another length in every language.
+pub fn width_beside(ui: &Ui, buttons: &[&str]) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let spacing = ui.spacing();
+    let around = 2.0 * spacing.button_padding.x + spacing.item_spacing.x + 2.0;
+    let texts = buttons.iter().map(|text| {
+        let text = ui.fonts_mut(|f| f.layout_no_wrap((*text).into(), font.clone(), Color32::BLACK));
+        text.size().x + around
+    });
+    let buttons: f32 = texts.sum();
+    (ui.available_width() - buttons).max(200.0)
+}
+
 /// A row of the list at the left of a view: a name, and smaller details
 /// under it.
 pub fn side_row(ui: &mut Ui, name: &str, details: &str, selected: bool) -> Response {
@@ -105,4 +120,54 @@ pub fn side_row(ui: &mut Ui, name: &str, details: &str, selected: bool) -> Respo
     let button = egui::Button::selectable(selected, lines).wrap();
     let layout = egui::Layout::top_down_justified(egui::Align::Min);
     ui.with_layout(layout, |ui| ui.add(button)).inner
+}
+
+/// How far something is, with `text` over it if it is not empty. In a
+/// selected row it takes the colour of the texts, to stand out of it.
+pub fn progress(
+    ui: &mut Ui,
+    fraction: f32,
+    width: f32,
+    tone: Option<Tone>,
+    text: &str,
+) -> Response {
+    let height = if text.is_empty() { 10.0 } else { 22.0 };
+    let size = egui::vec2(width, height);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let fraction = fraction.clamp(0.0, 1.0);
+    response.widget_info(|| {
+        let percent = format!("{:.0} %", fraction * 100.0);
+        let label = if text.is_empty() { &percent } else { text };
+        egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, label)
+    });
+    let palette = theme::palette(ui);
+    let (track, bar) = match ui.visuals().override_text_color {
+        Some(text) => (Color32::from_black_alpha(100), text),
+        None => (palette.track, tone.map_or(palette.bar, |tone| tone.of(ui))),
+    };
+    let mut done = rect;
+    done.set_width(rect.width() * fraction);
+    let mut left = rect;
+    left.min.x = done.max.x;
+    let radius = height / 2.0;
+    ui.painter().rect_filled(rect, radius, track);
+    // Cut and not narrowed, which would change its shape when it is short.
+    let painter = ui.painter_at(rect);
+    painter
+        .with_clip_rect(done.intersect(ui.clip_rect()))
+        .rect_filled(rect, radius, bar);
+    if !text.is_empty() {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let at = rect.left_center() + egui::vec2(10.0, 0.0);
+        for (part, color) in [(done, palette.on_bar), (left, ui.visuals().text_color())] {
+            painter.with_clip_rect(part.intersect(ui.clip_rect())).text(
+                at,
+                egui::Align2::LEFT_CENTER,
+                text,
+                font.clone(),
+                color,
+            );
+        }
+    }
+    response
 }

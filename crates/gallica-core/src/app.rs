@@ -128,6 +128,11 @@ impl App {
                 self.saved.language = code;
                 vec![Command::SaveSettings(self.saved.clone())]
             }
+            Action::SetTheme(theme) => {
+                s.settings.theme = theme;
+                self.saved.theme = theme;
+                vec![Command::SaveSettings(self.saved.clone())]
+            }
             Action::SetContact(c) => {
                 let c = c.trim().to_string();
                 if !Settings::is_valid_contact(&c) {
@@ -964,6 +969,7 @@ fn expected_views(item: &ItemState, planned: Option<u32>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Theme;
     use crate::settings::VariantSpec;
     use crate::state::{Estimate, Plan, PlanItem, Resolved};
     use gallica::{Ark, QuotaClass};
@@ -1224,6 +1230,19 @@ mod tests {
         }
         app.update(Action::SetLanguage(Some("klingon".into())));
         assert_eq!(app.state.settings.language, None, "the one of the system");
+    }
+
+    #[test]
+    fn the_theme_is_a_setting() {
+        let mut app = App::new(Settings::default());
+        let cmds = app.update(Action::SetTheme(Some(Theme::Light)));
+        match &cmds[..] {
+            [Command::SaveSettings(saved)] => {
+                assert_eq!(saved.theme, Some(Theme::Light));
+                assert_eq!(saved.for_job().theme, None);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

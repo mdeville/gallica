@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use egui::{Modifiers, Ui};
 use egui_extras::{Column, TableBuilder};
 
-const ROW_HEIGHT: f32 = 20.0;
+const ROW_HEIGHT: f32 = 21.0;
 
 /// The rows selected, by a key that stays when the list changes.
 #[derive(Debug)]
@@ -154,6 +154,8 @@ impl<K: Ord + Clone> List<'_, K> {
         };
         // Otherwise clicks on the text select it and not the row.
         ui.style_mut().interaction.selectable_labels = false;
+        // Else the checkboxes are higher than the rows, and not in their middle.
+        ui.spacing_mut().interact_size.y = ROW_HEIGHT;
         let modifiers = ui.input(|i| i.modifiers);
         // Another list may be behind.
         if ui.rect_contains_pointer(ui.max_rect())

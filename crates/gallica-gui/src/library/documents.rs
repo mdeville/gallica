@@ -145,8 +145,8 @@ fn documents_table(
                 0 => ui.label(document.date.as_deref().unwrap_or("")),
                 1 => ui.label(&document.ark),
                 2 => ui.label(format!("{}/{}", document.pages, document.views)),
-                3 if document.complete => ui.colored_label(GREEN, t!("complete")),
-                3 => ui.colored_label(YELLOW, t!("incomplete")),
+                3 if document.complete => ui.colored_label(Tone::Good.of(ui), t!("complete")),
+                3 => ui.colored_label(Tone::Care.of(ui), t!("incomplete")),
                 _ => ui.label(document.title.as_deref().unwrap_or("")),
             };
         },

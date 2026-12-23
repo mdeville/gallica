@@ -173,6 +173,7 @@ file keeps them.
 
 ```toml
 language = "fr"                      # of the messages; the one of the system when absent
+theme = "dark"                       # of the desktop application: light | dark; as the system when absent
 contact = "you@example.org"          # appended to the User-Agent; required before a run
 output_dir = "~/Gallica"
 variant = "highres"                   # highres | medres | width:<px> | full

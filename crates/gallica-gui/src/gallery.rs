@@ -11,10 +11,9 @@ use crate::thumbs::{Thumbnail, Thumbnails};
 /// Size of an image, in points.
 const IMAGE: Vec2 = egui::vec2(130.0, 180.0);
 /// Height of the name under it.
-const CAPTION: f32 = 18.0;
-/// Size of the text under an image and of other details, larger than the one
-/// of egui.
-pub const SMALL: f32 = 11.0;
+const CAPTION: f32 = 23.0;
+/// Size of the text under an image and of other details.
+pub const SMALL: f32 = 12.5;
 
 /// One page to show.
 pub struct Page {
@@ -60,6 +59,8 @@ impl Gallery<'_> {
         let mut card = |ui: &mut Ui, i: usize| {
             ui.set_min_size(size);
             ui.set_max_size(size);
+            // Else the image is larger than its place.
+            ui.spacing_mut().button_padding = Vec2::ZERO;
             let Page { image, label } = page(i);
             let image = image.map_or(Thumbnail::Missing, |path| {
                 self.thumbnails.get(&ctx, self.handle, &path)
@@ -87,7 +88,7 @@ impl Gallery<'_> {
             count.div_ceil(columns),
             |ui, rows| {
                 for row in rows {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_top(|ui| {
                         for i in (row * columns..count).take(columns) {
                             let layout = egui::Layout::top_down(egui::Align::Center);
                             ui.allocate_ui_with_layout(size, layout, |ui| card(ui, i));

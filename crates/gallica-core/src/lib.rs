@@ -45,7 +45,7 @@ pub use search::{
     DocumentKind, Lookup, SearchForm, SearchHit, SearchPage, SearchRequest, Searches, TextMatches,
     TextSearchRequest,
 };
-pub use settings::{Settings, VariantSpec};
+pub use settings::{Settings, Theme, VariantSpec};
 pub use state::{
     AppState, Estimate, ItemId, ItemState, ItemStatus, Phase, Plan, PlanItem, Progress, Resolved,
     Run, Target, TargetStatus,

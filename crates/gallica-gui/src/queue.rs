@@ -9,8 +9,8 @@ use rust_i18n::t;
 use crate::app::GuiApp;
 use crate::gallery::{Gallery, Page};
 use crate::list::{List, Tick};
-use crate::panels::{BLUE, GREEN, RED, YELLOW};
-use crate::{library, menu};
+use crate::theme::Tone;
+use crate::{library, menu, widgets};
 
 /// The queue.
 pub fn queue_panel(app: &mut GuiApp, ui: &mut Ui) {
@@ -58,7 +58,7 @@ fn item_panel(app: &mut GuiApp, ui: &mut Ui, plan: &Plan) {
             ui.strong(item.ark.name());
             ui.label(&item.label);
             if let Some(e) = &st.error {
-                ui.colored_label(RED, e);
+                ui.colored_label(Tone::Bad.of(ui), e);
             }
         });
     };
@@ -164,20 +164,19 @@ fn cell(app: &GuiApp, ui: &mut Ui, item: &PlanItem, column: usize) {
         }
         3 => {
             let color = match st.status {
-                ItemStatus::Pending => ui.visuals().weak_text_color(),
-                ItemStatus::Fetching => YELLOW,
-                ItemStatus::Done => GREEN,
-                ItemStatus::Skipped => BLUE,
-                ItemStatus::Failed => RED,
+                ItemStatus::Pending => Tone::Quiet.of(ui),
+                ItemStatus::Fetching => Tone::Care.of(ui),
+                ItemStatus::Done => Tone::Good.of(ui),
+                ItemStatus::Skipped => Tone::Known.of(ui),
+                ItemStatus::Failed => Tone::Bad.of(ui),
             };
             ui.colored_label(color, state.status_label(item));
         }
         _ => {
             if let Some(total) = total.filter(|total| *total > 0) {
-                ui.add(
-                    egui::ProgressBar::new(st.done_views as f32 / total as f32)
-                        .desired_width(ui.available_width().max(60.0)),
-                );
+                let width = ui.available_width().max(60.0);
+                let fraction = st.done_views as f32 / total as f32;
+                widgets::progress(ui, fraction, width, None, "");
             }
         }
     }

@@ -79,7 +79,7 @@ pub(super) fn page_view(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
             match (card, asked.and_then(|a| a.failure.as_ref())) {
                 (Some(card), _) => page_card(ui, view, &page, card, all_collections(state), todo),
                 (None, Some(failure)) => {
-                    ui.colored_label(RED, &failure.message);
+                    ui.colored_label(Tone::Bad.of(ui), &failure.message);
                 }
                 (None, None) => {
                     ui.spinner();
@@ -87,7 +87,7 @@ pub(super) fn page_view(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
             }
         });
     egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(Color32::from_gray(40)))
+        .frame(egui::Frame::new().fill(theme::palette(ui).backdrop))
         .show(ui, |ui| {
             let ctx = ui.ctx().clone();
             let path = |hit: Option<&PageHit>| Some(view.root.join(&hit?.path));
@@ -104,7 +104,7 @@ pub(super) fn page_view(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
                 }
                 Some(Thumbnail::Missing) => {
                     ui.centered_and_justified(|ui| {
-                        ui.colored_label(YELLOW, t!("This image cannot be read."));
+                        ui.colored_label(Tone::Care.of(ui), t!("This image cannot be read."));
                     });
                 }
                 _ => {
