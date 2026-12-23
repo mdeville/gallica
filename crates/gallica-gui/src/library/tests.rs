@@ -433,6 +433,7 @@ fn deletes_several_documents_or_a_whole_title() {
         }
         gui.click("Yes");
         gui.until("deleted", |h| h.query_by_label(title).is_none());
+        gui.until_shown("0 documents, 0 pages");
         assert!(!top.join("1921").exists());
         assert_eq!(top.exists(), !whole);
         assert!(gui.harness.state().gui.library.title.is_none() || !whole);

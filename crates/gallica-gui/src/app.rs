@@ -3,7 +3,9 @@
 use std::sync::mpsc;
 
 use gallica_core::engine::EventReceiver;
-use gallica_core::{Action, App, Confirm, Engine, Event, ItemOutcome, LogBuffer, LogLevel, lang};
+use gallica_core::{
+    Action, App, Confirm, Engine, Event, ItemOutcome, LibraryAnswer, LogBuffer, LogLevel, lang,
+};
 use rust_i18n::t;
 
 use crate::library;
@@ -125,11 +127,21 @@ impl GuiApp {
             }
             let run_over = matches!(event, Event::RunFinished { .. });
             let scanned = matches!(event, Event::LibraryScanned { .. });
+            let deleted = matches!(
+                event,
+                Event::LibraryAnswered {
+                    result: Ok(LibraryAnswer::Deleted(_)),
+                    ..
+                }
+            );
             for cmd in self.core.apply(event) {
                 self.engine.execute(cmd);
             }
             if run_over {
                 library::after_run(self);
+            }
+            if deleted {
+                library::deleted(self);
             }
             if scanned {
                 library::scanned(self);

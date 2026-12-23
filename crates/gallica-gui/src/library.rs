@@ -261,6 +261,11 @@ pub fn downloaded(app: &mut GuiApp) {
     app.gui.library.stale = true;
 }
 
+/// To call when documents were deleted, to count again at once.
+pub fn deleted(app: &mut GuiApp) {
+    app.gui.library.refreshed = None;
+}
+
 /// To call once a scan is over: some files may have changed.
 pub fn scanned(app: &mut GuiApp) {
     let updated = |r: &gallica_core::ScanReport| r.updated > 0;
