@@ -201,9 +201,11 @@ def main():
             for process in reversed(started):
                 process.terminate()
                 process.wait()
-        palette = "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer"
+        # Flat colours, and no dots over them: the file is half as large.
+        palette = "split[a][b];[a]palettegen=stats_mode=full[p]"
+        palette += ";[b][p]paletteuse=dither=none:diff_mode=rectangle"
         encode = ["ffmpeg", "-loglevel", "error", "-y", "-i", video]
-        encode += ["-vf", f"scale=900:-1:flags=lanczos,{palette}", gif]
+        encode += ["-vf", f"fps=8,scale=800:-1:flags=lanczos,{palette}", gif]
         subprocess.run(encode, check=True)
     print(f"{gif}: {gif.stat().st_size / 1e6:.1f} MB")
 

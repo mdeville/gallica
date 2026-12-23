@@ -28,6 +28,10 @@ Both are thin front ends over `crates/gallica-core`, the UI-agnostic
 application core (state, actions, events, a pure reducer and an engine running
 the SDK on tokio). The design is described in [docs/SPEC.md](docs/SPEC.md).
 
+![The library of the desktop application: the issues of a periodical, a page to zoom, a search in the text and a collection](docs/demo.gif)
+
+<sub>*La Semaine de Suzette*, 1914. Source: gallica.bnf.fr / BnF.</sub>
+
 ```sh
 # What is it?
 gallica info https://gallica.bnf.fr/ark:/12148/cb327110547/
