@@ -21,7 +21,7 @@ The project is built in layers:
 
 | Binary | Crate | What it is |
 |---|---|---|
-| `gallica` | `crates/gallica-tui` | headless commands (`info`, `plan`, `download`), the MCP server (`mcp`) and the terminal UI (`tui`, also the default) |
+| `gallica` | `crates/gallica-tui` | headless commands (`info`, `plan`, `download`, `library`...), the MCP server (`mcp`) and the terminal UI (`tui`, also the default) |
 | `gallica-gui` | `crates/gallica-gui` | the desktop GUI (egui/eframe) |
 
 Both are thin front ends over `crates/gallica-core`, the UI-agnostic
@@ -77,11 +77,41 @@ The help of the command line (`--help`), the diagnostics of `-v` and what the
 MCP tools describe stay in English. For Chinese and Hindi the GUI borrows a
 font from the system.
 
+### The library
+
+`gallica library` works on what was downloaded to the output folder. It never
+contacts Gallica.
+
+```sh
+# Index the folders; again after a download, only what changed is read
+gallica library scan
+gallica library list
+gallica library list cb32896464p
+
+# Search the text of the pages (downloaded with --save-text)
+gallica library search chevalier --in "semaine de suzette" --years 1914
+gallica library search "petites filles" 'chât*'
+gallica library show bpt6k997155v 4
+
+# Annotate pages, gather them in a collection and export it
+gallica library tag bpt6k997155v 3-4 "Moyen Âge"
+gallica library note bpt6k997155v 4 "la suite au numéro 16"
+gallica library collection add "Récits médiévaux" bpt6k997155v 3-4
+gallica library collection export "Récits médiévaux" corpus.csv
+```
+
+Searches ignore accents and find plurals (`chevaux` finds "cheval"). `--json`
+prints any answer for another program. The index is `library.sqlite` in the
+output folder, an ordinary SQLite file. A scan can rebuild it, except the tags,
+the notes and the collections: `gallica library export backup.jsonl.gz` saves
+those, and `import` reads them back, on another machine too.
+
 ### For AI assistants
 
 `gallica mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
 server. Its tools are `search` (the catalogue: words, title, author, kind of
-document, years, or a CQL query), `search_text` (the text of one document) and
+document, years, or a CQL query), `search_text` (the text of one document),
+`library_search` and `library_page` (the library above, read only) and
 the headless commands: `info`, `plan` and `download`, which reports progress,
 stops when the request is cancelled and resumes like the command does. The settings and flags of the command line are the defaults
 of the tools, which can choose the years, the number of issues and the image

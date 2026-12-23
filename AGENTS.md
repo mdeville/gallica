@@ -2,8 +2,10 @@
 
 Bulk downloader for Gallica (the BnF's digital library). `README.md` covers
 usage, `CONTRIBUTING.md` building and releasing, `docs/SPEC.md` the
-application design. `docs/SPEC-LIBRARY.md` is a proposal for a research
-library (index, AI analysis, search, reader): none of it is implemented. The spec's code blocks are
+application design. `docs/SPEC-LIBRARY.md` specifies a research library: the
+index, keyword search, annotations and collections are implemented
+(`gallica_core::library`, `gallica library`), the AI analysis and the reader
+are not. The spec's code blocks are
 sketches: where they differ from the code, the code is right.
 
 ## Commands
@@ -72,6 +74,9 @@ Behaviour to preserve:
 - Re-running a target resumes it: existing images are skipped, and an issue with
   a matching `done.json` costs no request. Changing the output layout or
   `done.json` breaks this for existing downloads.
+- `library.sqlite` holds what the user wrote (tags, notes, collections): a scan
+  rebuilds the rest and never deletes those. Only `library/store.rs` knows the
+  database. A released migration is never edited, another one is added.
 - HTTP 403 means blocked and stops the run. 429 is a quota and is retried.
 - Headless exit codes: 0 success, 1 some items failed, 2 bad arguments, 3 blocked.
 

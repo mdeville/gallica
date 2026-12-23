@@ -82,7 +82,18 @@ async fn lists_its_tools() {
 
     let tools = client.list_all_tools().await.unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
-    assert_eq!(names, ["download", "info", "plan", "search", "search_text"]);
+    assert_eq!(
+        names,
+        [
+            "download",
+            "info",
+            "library_page",
+            "library_search",
+            "plan",
+            "search",
+            "search_text"
+        ]
+    );
     for tool in &tools {
         assert!(tool.description.is_some(), "{}", tool.name);
         assert!(tool.output_schema.is_some(), "{}", tool.name);
@@ -316,7 +327,7 @@ async fn downloads_over_http() {
     let client = connect().await;
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 7);
     let result = call(&client, "info", json!({"target": "cb327110547"})).await;
     assert_eq!(answer(&result)["kind"], "periodical");
 
@@ -439,6 +450,38 @@ async fn searches_the_text_of_a_document() {
         Some(true)
     );
     assert_eq!(gallica.received_requests().await.unwrap().len(), asked);
+}
+
+#[tokio::test]
+async fn reads_the_library() {
+    let gallica = MockServer::start().await;
+    let out = tempfile::tempdir().unwrap();
+    let client = connect(settings(&gallica, out.path())).await;
+    let search = json!({"query": "chevalier"});
+    let refused = call(&client, "library_search", search.clone()).await;
+    assert!(error(&refused).contains("no library"));
+
+    let folder = common::issue_with_text(out.path());
+    gallica_core::library::scan(out.path(), || false, |_| {}).unwrap();
+    let result = call(&client, "library_search", search).await;
+    let found = answer(&result);
+    assert_eq!(found["total"], 1);
+    let page = &found["pages"][0];
+    assert_eq!(
+        (&page["ark"], &page["view"]),
+        (&json!("bpt6k961263c"), &json!(2))
+    );
+    assert_eq!(page["excerpt"], "Deux [chevaliers]");
+
+    let result = call(&client, "library_page", json!({"target": page["url"]})).await;
+    let page = answer(&result);
+    assert_eq!(page["text"], "Deux chevaliers");
+    assert_eq!(page["path"], format!("{folder}/f0002.jpg"));
+
+    let args = json!({"target": "bpt6k961263c"});
+    assert!(error(&call(&client, "library_page", args).await).contains("view"));
+    // All of it stays on this machine.
+    assert!(gallica.received_requests().await.unwrap().is_empty());
 }
 
 /// As the desktop application starts it: beside an engine that runs, on its

@@ -1,6 +1,9 @@
 # gallica — research library specification
 
-Status: proposal, 2026-12-23. Nothing here is implemented. The crates named
+Status: 2026-12-23. What needs no AI is implemented in the core, the command
+line and the MCP server: the index and its scan (4), keyword search on the
+text of Gallica, tags, notes, collections and backup (7, 8.1, 8.2). The rest
+is a proposal; section 10 says which is which. The crates named
 are those of [blessed.rs](https://blessed.rs) where it has one. It extends
 [SPEC.md](SPEC.md), which stays the reference for downloading.
 
@@ -92,14 +95,32 @@ The store is chosen in 4.1.
 
 | Table | Holds |
 |---|---|
-| `documents` | ARK, title, date, periodical, path |
-| `pages` | document, view, image path, variant, pixel size, content hash (`blake3`) |
+| `documents` | ARK, title, date, periodical, path, variant |
+| `pages` | document, view, image file, pixel size, content hash (`blake3`) |
+| `texts` | full-text index: the text of Gallica (`text.txt`), by page |
+| `tags`, `notes` | page, what the researcher wrote |
+| `collections`, `collection_pages` | the named corpora |
+
+  To come with the analysis:
+
+| Table | Holds |
+|---|---|
 | `readings` | page, model, prompt version, the core record as JSON, cost |
 | `answers` | page, grid, question and its version, the value, who gave it (model or researcher), cost |
-| `texts` | page, full-text index of transcription and description |
 | `vectors` | page, model, the embedding |
-| `annotations` | page, corrections of the core record, tags, notes |
+| `corrections` | page, corrections of the core record |
 | `stories` | title, author, the ordered pages |
+
+- **Annotations name a page by its ARK and view**, not by a row of the
+  inventory. A folder can leave the disk and come back: the scan rebuilds the
+  inventory and never touches what the researcher added.
+
+- **The text of Gallica** is worth indexing before any analysis, where it was
+  saved (`save_text`). A form feed separates the views. When there are not as
+  many parts as views, a page is missing and those after it are shifted: the
+  text is then indexed for the document as a whole, and a result says so
+  instead of giving a page that may be wrong. That is 1 text in 27 of the
+  first library tried.
 
 - **Vectors without a vector database.** At 100,000 pages and about 1,000
   dimensions, the vectors are some 400 MB as 32-bit floats, a quarter of that
@@ -112,6 +133,18 @@ The store is chosen in 4.1.
   is open (`notify`) can come later. A scan on demand is enough to start.
 
 ### 4.1 The store
+
+**Decided: `rusqlite` with the bundled SQLite and FTS5**, the fallback below.
+Turso was tried on 2026-12-23 and failed the second and third checks:
+
+| Check | Turso | `rusqlite` |
+|---|---|---|
+| Builds in the release paths | 0.8.4, the stable version, does not compile with its full-text feature on Rust 1.100. 0.9.0-pre.10 does, natively | yes: MinGW, zig with glibc 2.28, and nix on Linux. nixpkgs has to be told not to use its own SQLite (`nix/`). macOS is not checked yet |
+| Search on French | elisions are cut, but `becassine` does not find "Bécassine" nor `enfants` "enfant" | accents are folded by the index; elisions, plurals and ligatures are handled on the words of the query |
+| Read by ordinary SQLite tools | without a full-text index only: with one, `sqlite3` reports a malformed schema | yes |
+
+What follows is the proposal as it was made. The store is one module,
+`library/store.rs`: Turso can be tried again when it has matured.
 
 Proposed: [Turso](https://github.com/tursodatabase/turso), the SQLite
 compatible database written in Rust (`turso` on crates.io).
@@ -349,27 +382,39 @@ they can be checked by eye.
   analysed before. The semantic part needs one call per query, to embed it.
 - **A result** shows the page image, the story title, the description, the
   matching passage, and why it matched.
+- **Before any analysis**, the keyword search runs on the text of Gallica, by
+  page, with the filters that exist: periodical, years, tag, collection.
 - **A corpus is the product.** The researcher keeps results in a named
   collection, tags and corrects them, and exports the collection as CSV
   (`csv`) or JSON: one row per page with the ARK, the Gallica URL of the
   page, the date, the record, the answers of the chosen grids and the
   annotations. A saved search can be run again after more pages are
-  analysed.
+  analysed. Saved searches wait for the analysis, whose filters they hold.
 
 ## 8. Interfaces
 
 ### 8.1 Headless commands
 
+Implemented (`--json` prints any answer as JSON):
+
 | Command | Does |
 |---|---|
 | `gallica library scan` | updates the inventory from the folders |
+| `gallica library list [<ark>]` | the periodicals and documents, or the issues of a periodical |
+| `gallica library search <words>` | pages by their text, `--in`, `--years`, `--tag`, `--collection` |
+| `gallica library show <ark> <view>` | all that is known of a page |
+| `gallica library tag` / `note` | annotates pages |
+| `gallica library collection list` / `add` / `remove` / `delete` / `export` | the corpora, exported as CSV or JSON |
+| `gallica library export` / `import` | the backup of section 4, as JSON lines, compressed (`flate2`) if the file name ends in `.gz` |
+
+To come:
+
+| Command | Does |
+|---|---|
 | `gallica library plan <selection>` | what an analysis would process and cost |
 | `gallica library analyse <selection>` | reads the pages, and applies `--grid` if given (`--sample`, `--budget`, `--stage`) |
 | `gallica library grid list` / `check` / `apply` | the grids of 5.3 |
-| `gallica library search <query>` | results as text or `--json` |
-| `gallica library show <ark> <view>` | the record and the answers of a page |
 | `gallica library key set` / `clear` | the key in the keychain |
-| `gallica library export` / `import` | the backup of section 4, as JSON lines, compressed (`flate2`) |
 
 Exit codes as in SPEC.md, with 3 also for a provider that refuses the key.
 
@@ -381,6 +426,9 @@ Exit codes as in SPEC.md, with 3 also for a provider that refuses the key.
 | `library_page` | the record and the answers of a page | nothing |
 | `library_plan` | what an analysis would cost | nothing |
 | `library_analyse` | reads pages or applies a grid | within the MCP budget |
+
+`library_search` and `library_page` are implemented, without the semantic
+part and the records: they spend nothing.
 
 The MCP budget is a setting of its own, separate from the budget of the
 user's own jobs: an amount per request and an amount per day. An assistant
@@ -447,15 +495,16 @@ Sections 5 and 6 are revised with the results.
 ## 10. Implementation order
 
 1. The experiment of section 9.
-2. The three checks of 4.1, then the index and `library scan`, without any
-   AI.
+2. *Done.* The three checks of 4.1, then the index and `library scan`,
+   without any AI.
 3. Analysis behind its trait, the Mistral crate, the key, the rule on
    rights, `library plan` and `analyse`: the core record only.
 4. Grids: the file format, `grid check` and `apply`, answers from the image
    and from text.
-5. Search: full text, vectors, filters, `library search`, the MCP tools and
-   their budget.
-6. Collections, annotations, export and import.
+5. Search: vectors, filters on the records and the answers, the MCP budget.
+   *Done:* full text, `library search`, the MCP tools that read.
+6. *Done,* corrections and saved searches aside. Collections, annotations,
+   export and import.
 7. The reader and the theme.
 8. Stories.
 
@@ -481,9 +530,8 @@ model changes.
 2. **Answers from text.** How often can a new question be answered from the
    stored description, and how does the tool know when it cannot? To be
    measured in the experiment.
-3. **The store.** Turso or the fallback: the checks of 4.1 decide. If the
-   fallback is taken, the bundled SQLite is C code in the Windows cross
-   build and the zig build, which is expected to work and to be checked.
+3. **The store.** Decided: the fallback, see 4.1. The macOS build is still to
+   be checked, by the CI.
 4. **Free-text answers in search.** The vector is made from the core record
    alone (5.4), so a free-text answer of a grid is found by keyword only.
    If the experiment shows searches missing what such answers hold, the

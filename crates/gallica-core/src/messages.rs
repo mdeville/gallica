@@ -8,6 +8,7 @@ use std::time::Duration;
 use gallica::QuotaClass;
 
 use crate::job::JobFile;
+use crate::library::{LibraryAnswer, LibraryRequest, ScanProgress, ScanReport};
 use crate::log::LogLevel;
 use crate::search::{SearchPage, SearchRequest, TextMatches, TextSearchRequest};
 use crate::settings::{Settings, VariantSpec};
@@ -68,6 +69,12 @@ pub enum Action {
     Search(SearchRequest),
     /// Search the text of one document. Allowed at any time as well.
     SearchText(TextSearchRequest),
+    /// Bring the library of the output directory up to date with its
+    /// folders. Allowed at any time.
+    ScanLibrary,
+    /// Read or change the library of the output directory. Allowed at any
+    /// time.
+    Library(LibraryRequest),
     /// Leave the application.
     Quit,
 }
@@ -167,6 +174,17 @@ pub enum Event {
         /// The matches.
         result: Result<TextMatches, Failure>,
     },
+    /// The scan of the library goes on.
+    LibraryScanning(ScanProgress),
+    /// The scan of the library is over, or could not be made.
+    LibraryScanned(Result<ScanReport, Failure>),
+    /// The library answered, or not.
+    LibraryAnswered {
+        /// The request answered, numbered apart from the others.
+        request: RequestId,
+        /// The answer.
+        result: Result<LibraryAnswer, Failure>,
+    },
 }
 
 /// How an item ended.
@@ -237,6 +255,20 @@ pub enum Command {
         request: RequestId,
         /// What to search, and where.
         search: TextSearchRequest,
+    },
+    /// Scan a library.
+    ScanLibrary {
+        /// Its folder.
+        root: PathBuf,
+    },
+    /// Read or change a library.
+    Library {
+        /// Comes back with the answer.
+        request: RequestId,
+        /// Its folder.
+        root: PathBuf,
+        /// What to do.
+        what: LibraryRequest,
     },
     /// Identify as this `User-Agent` from now on.
     SetUserAgent(String),

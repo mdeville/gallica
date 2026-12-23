@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use gallica::Quotas;
 use gallica_core::{
-    Action, App, DocumentKind, Engine, Event, ItemStatus, LogBuffer, LogEntry, Lookup, Phase,
-    SearchRequest, Settings, TargetStatus, TextSearchRequest, VariantSpec,
+    Action, App, DocumentKind, Engine, Event, ItemStatus, LibraryAnswer, LibraryRequest, LogBuffer,
+    LogEntry, Lookup, PageQuery, PageSelection, Phase, SearchRequest, Settings, TargetStatus,
+    TextSearchRequest, VariantSpec,
 };
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -678,4 +679,61 @@ async fn a_blocked_search_says_so() {
         Lookup::Failed(failure) => assert!(failure.blocked),
         other => panic!("{other:?}"),
     }
+}
+
+/// From a download to a search in what it left, and a change seen by the
+/// request after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_enters_the_library() {
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(Settings {
+        save_text: true,
+        ..settings(&server, out.path())
+    });
+    h.act(Action::Library(LibraryRequest::Titles));
+    h.wait_until(|app| matches!(app.state.library.answer, Lookup::Failed(_)))
+        .await;
+
+    h.act(Action::SetInput("cb327110547".into()));
+    h.act(Action::Resolve);
+    h.wait_until(|app| app.state.run.phase == Phase::Ready)
+        .await;
+    h.act(Action::Start);
+    h.wait_until(|app| app.state.run.phase == Phase::Finished)
+        .await;
+    let asked = server.received_requests().await.unwrap().len();
+
+    h.act(Action::ScanLibrary);
+    // One at a time.
+    assert!(h.app.update(Action::ScanLibrary).is_empty());
+    h.wait_until(|app| app.state.library.scan.done().is_some())
+        .await;
+    let library = &h.app.state.library;
+    let report = library.scan.done().unwrap();
+    assert!(report.problems.is_empty(), "{report:?}");
+    assert!(report.documents > 0);
+    assert_eq!(report.pages, report.documents * 8);
+    assert_eq!(library.progress.done, report.documents);
+
+    h.act(Action::Library(LibraryRequest::Tag {
+        pages: PageSelection {
+            ark: gallica::Ark::new("bpt6k961263c").unwrap(),
+            views: vec![1, 2],
+        },
+        tags: vec!["vu".into()],
+        remove: false,
+    }));
+    h.act(Action::Library(LibraryRequest::Search(PageQuery {
+        tag: Some("vu".into()),
+        ..PageQuery::default()
+    })));
+    // The answer to the first is out of date.
+    h.wait_until(|app| !app.state.library.answer.is_running())
+        .await;
+    match h.app.state.library.answer.done() {
+        Some(LibraryAnswer::Pages(results)) => assert_eq!(results.total, 2),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), asked);
 }

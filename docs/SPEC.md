@@ -403,6 +403,8 @@ gallica search [WORDS] [--title T] [--author A] [--kind K] [--years A-B]
                                                print one page of catalogue results
 gallica search-text <target> WORDS [--view N]  print the pages of a document
                                                that match, or the words on a view
+gallica library <command>                      what was downloaded: scan, search,
+                                               annotate (SPEC-LIBRARY.md, 8.1)
 gallica tui [<target>]                         the terminal UI
 gallica mcp [--listen ADDR] [--token-file F] [--allowed-host H]
                                                MCP server on stdin and stdout, or HTTP
@@ -415,7 +417,8 @@ estimate. Exit codes: 0 success, 1 some items failed, 2 bad arguments,
 level (see 4.8).
 
 `mcp` serves the Model Context Protocol (the `rmcp` crate) with the tools
-`search`, `search_text`, `info`, `plan` and `download`. They drive one `App` and one `Engine` for the
+`search`, `search_text`, `info`, `plan` and `download`, and those of the
+library (SPEC-LIBRARY.md, 8.2). They drive one `App` and one `Engine` for the
 whole session, one call at a time, so that every call counts against the same
 quotas. The settings in force at start are the defaults of each call; what a
 call changes is neither kept for the next nor saved. `info` does not build the

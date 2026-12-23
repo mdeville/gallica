@@ -10,6 +10,7 @@ use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::format;
+use crate::library::LibraryState;
 use crate::search::Searches;
 use crate::settings::Settings;
 
@@ -29,6 +30,8 @@ pub struct AppState {
     pub run: Run,
     /// The searches, which go on beside the rest.
     pub search: Searches,
+    /// The library of the output directory.
+    pub library: LibraryState,
     /// Set once the user asked to quit.
     pub quit: bool,
 }

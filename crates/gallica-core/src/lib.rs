@@ -22,6 +22,7 @@ pub mod format;
 pub mod job;
 pub mod lang;
 pub mod layout;
+pub mod library;
 pub mod log;
 pub mod messages;
 pub mod plan;
@@ -33,6 +34,9 @@ pub mod state;
 pub use app::App;
 pub use engine::Engine;
 pub use lang::Language;
+pub use library::{
+    LibraryAnswer, LibraryRequest, LibraryState, PageQuery, PageSelection, ScanProgress, ScanReport,
+};
 pub use log::{LogBuffer, LogEntry, LogLevel, Verbosity};
 pub use messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
 pub use prompt::Confirm;

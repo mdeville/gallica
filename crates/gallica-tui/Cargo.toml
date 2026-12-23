@@ -21,6 +21,8 @@
 	unicode-width.workspace = true
 	indicatif.workspace = true
 	ratatui.workspace = true
+	serde.workspace = true
+	serde_json.workspace = true
 	tokio = { workspace = true, features = ["signal"] }
 	tracing.workspace = true
 
@@ -28,7 +30,6 @@
 	insta.workspace = true
 	rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 	reqwest.workspace = true
-	serde_json.workspace = true
 	tempfile = "3"
 	tokio-util.workspace = true
 	wiremock = "0.6"

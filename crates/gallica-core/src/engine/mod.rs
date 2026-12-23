@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::format;
 use crate::job::{self, JobFile};
+use crate::library::{self, LibraryError};
 use crate::log::LogLevel;
 use crate::messages::{Command, Event, Failure};
 use crate::settings::Settings;
@@ -45,6 +46,11 @@ pub struct Engine {
     text_search: Option<JoinHandle<()>>,
     /// The latest save, which waits for the ones before.
     save: Option<JoinHandle<()>>,
+    /// The latest request to the library, which waits for the ones before: a
+    /// change is seen by what is asked after it.
+    library: Option<JoinHandle<()>>,
+    /// Stops the scans of the library.
+    stop_scan: CancellationToken,
     issues: IssueCache,
     config_path: Option<PathBuf>,
 }
@@ -81,6 +87,8 @@ impl Engine {
             search: None,
             text_search: None,
             save: None,
+            library: None,
+            stop_scan: CancellationToken::new(),
             issues: IssueCache::default(),
             config_path: None,
         }
@@ -178,6 +186,40 @@ impl Engine {
                 let task = self.answer(answer);
                 replace(&mut self.text_search, task);
             }
+            Command::ScanLibrary { root } => {
+                let (tx, stop) = (self.tx.clone(), self.stop_scan.clone());
+                self.handle.spawn(async move {
+                    let progress = tx.clone();
+                    let result = tokio::task::spawn_blocking(move || {
+                        library::scan(
+                            &root,
+                            || stop.is_cancelled(),
+                            |p| {
+                                let _ = progress.send(Event::LibraryScanning(p));
+                            },
+                        )
+                    });
+                    let _ = tx.send(Event::LibraryScanned(library_result(result).await));
+                });
+            }
+            Command::Library {
+                request,
+                root,
+                what,
+            } => {
+                let previous = self.library.take();
+                let answer = async move {
+                    if let Some(previous) = previous {
+                        let _ = previous.await;
+                    }
+                    let result = tokio::task::spawn_blocking(move || library::run(&root, what));
+                    Event::LibraryAnswered {
+                        request,
+                        result: library_result(result).await,
+                    }
+                };
+                self.library = Some(self.answer(answer));
+            }
             Command::SetUserAgent(user_agent) => match self.client.with_user_agent(&user_agent) {
                 Ok(client) => self.client = client,
                 Err(e) => {
@@ -191,6 +233,7 @@ impl Engine {
             Command::Quit => {
                 self.cancel_run();
                 self.stop_query();
+                self.stop_scan.cancel();
                 for search in [self.search.take(), self.text_search.take()] {
                     search.inspect(JoinHandle::abort);
                 }
@@ -261,6 +304,19 @@ impl Engine {
             ));
         }));
     }
+}
+
+/// The outcome of work on the library, done on a thread of its own.
+async fn library_result<T>(work: JoinHandle<Result<T, LibraryError>>) -> Result<T, Failure> {
+    let message = match work.await {
+        Ok(Ok(value)) => return Ok(value),
+        Ok(Err(e)) => e.to_string(),
+        Err(e) => e.to_string(),
+    };
+    Err(Failure {
+        message,
+        blocked: false,
+    })
 }
 
 /// Puts `task` in `slot` and stops the one it held: its answer would be

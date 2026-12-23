@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use rust_i18n::t;
 
+use crate::library::ScanProgress;
 use crate::log::{self, LogLevel};
 use crate::messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
 use crate::plan;
@@ -30,6 +31,8 @@ pub struct App {
     search_request: RequestId,
     /// The latest search in a text, likewise.
     text_request: RequestId,
+    /// The latest request to the library, likewise.
+    library_request: RequestId,
 }
 
 impl App {
@@ -50,6 +53,7 @@ impl App {
             request: 0,
             search_request: 0,
             text_request: 0,
+            library_request: 0,
         }
     }
 
@@ -230,6 +234,26 @@ impl App {
                 vec![Command::SearchText {
                     request: self.text_request,
                     search,
+                }]
+            }
+            Action::ScanLibrary => {
+                if s.library.scan.is_running() {
+                    self.log(LogLevel::Info, t!("The library is being scanned already"));
+                    return vec![];
+                }
+                s.library.scan = Lookup::Running;
+                s.library.progress = ScanProgress::default();
+                vec![Command::ScanLibrary {
+                    root: s.settings.output_dir.clone(),
+                }]
+            }
+            Action::Library(what) => {
+                self.library_request += 1;
+                s.library.answer = Lookup::Running;
+                vec![Command::Library {
+                    request: self.library_request,
+                    root: s.settings.output_dir.clone(),
+                    what,
                 }]
             }
             Action::Quit => {
@@ -439,6 +463,47 @@ impl App {
             }
             Event::Searched { request, .. } if request != self.search_request => vec![],
             Event::TextSearched { request, .. } if request != self.text_request => vec![],
+            Event::LibraryAnswered { request, .. } if request != self.library_request => vec![],
+            Event::LibraryAnswered { result, .. } => {
+                self.state.library.answer = match result {
+                    Ok(answer) => Lookup::Done(answer),
+                    Err(e) => {
+                        self.log(LogLevel::Error, e.message.clone());
+                        Lookup::Failed(e)
+                    }
+                };
+                vec![]
+            }
+            Event::LibraryScanning(progress) => {
+                self.state.library.progress = progress;
+                vec![]
+            }
+            Event::LibraryScanned(Ok(report)) => {
+                for problem in &report.problems {
+                    self.log(LogLevel::Warn, problem.clone());
+                }
+                self.log(
+                    LogLevel::Info,
+                    t!(
+                        "Library: %{documents} documents, %{pages} pages (%{added} new documents, %{updated} changed, %{removed} removed)",
+                        documents = crate::format::count(report.documents),
+                        pages = crate::format::count(report.pages),
+                        added = report.added,
+                        updated = report.updated,
+                        removed = report.removed
+                    ),
+                );
+                self.state.library.scan = Lookup::Done(report);
+                vec![]
+            }
+            Event::LibraryScanned(Err(e)) => {
+                self.log(
+                    LogLevel::Error,
+                    t!("Could not scan the library: %{error}", error = e.message),
+                );
+                self.state.library.scan = Lookup::Failed(e);
+                vec![]
+            }
             Event::Searched {
                 result: Ok(page), ..
             } => {

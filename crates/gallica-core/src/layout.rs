@@ -95,14 +95,16 @@ pub fn staging_dir(item_dir: &Path, variant: VariantSpec) -> PathBuf {
 
 /// `true` for the file name of a view image, in any variant.
 pub fn is_view_file_name(name: &str) -> bool {
-    name.strip_prefix('f')
-        .and_then(|rest| rest.split_once('.'))
-        .is_some_and(|(view, extension)| {
-            !view.is_empty()
-                && view.bytes().all(|b| b.is_ascii_digit())
-                && extension != "part"
-                && !extension.ends_with(".part")
-        })
+    view_of_file_name(name).is_some()
+}
+
+/// The view an image file is of, in any variant, from its name. The reverse
+/// of [`view_file_name`].
+pub fn view_of_file_name(name: &str) -> Option<u32> {
+    let (view, extension) = name.strip_prefix('f')?.split_once('.')?;
+    let whole = extension != "part" && !extension.ends_with(".part");
+    let digits = view.bytes().all(|b| b.is_ascii_digit());
+    (whole && digits).then(|| view.parse().ok()).flatten()
 }
 
 /// The file name of a view image inside an item folder.
