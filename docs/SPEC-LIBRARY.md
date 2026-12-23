@@ -27,8 +27,8 @@ and knows nothing of what is drawn. The answer is in the images.
 | Manuscripts | no usable OCR at all |
 | Images | content only |
 
-Visual style (layout, balloons or captions, colour, technique) is recorded
-but comes second to content.
+Visual style (layout, balloons or captions, colour, technique) comes second
+to content.
 
 Not goals: replacing Gallica's viewer for documents that are not downloaded,
 training models, or sharing a library between users.
@@ -40,14 +40,17 @@ training models, or sharing a library between users.
    within `Quotas::bnf()`.
 2. **AI is optional.** Without an API key the library, the keyword search and
    the reader work. With one, pages can be analysed and searched by meaning.
-   The key is the user's own.
+   The key is the user's own (5.5).
 3. **Pay once.** The result of a paid call is stored and never asked again
    for the same image, model and prompt.
 4. **Every machine-made statement can be traced and corrected.** A record
    keeps the model and the prompt version that produced it. The researcher
    can correct it, and a correction is never overwritten by a new analysis.
-5. **Citable.** Every result leads back to the ARK and the page on Gallica.
-6. **In the core.** As in SPEC.md: front ends draw state and emit actions.
+5. **The questions are the researcher's.** What is asked of each page is
+   written by the user and changes as the research does (5.3). The tool
+   fixes only what search and reading need.
+6. **Citable.** Every result leads back to the ARK and the page on Gallica.
+7. **In the core.** As in SPEC.md: front ends draw state and emit actions.
    The command line, the MCP server and the desktop application get the same
    library.
 
@@ -57,10 +60,11 @@ training models, or sharing a library between users.
 |---|---|---|
 | Document | an issue of a periodical, or a single document | its ARK |
 | Page | one view of a document, one image file | ARK and view number |
-| Story | pages that belong together, within or across issues | assigned, see 5.4 |
+| Story | pages that belong together, within or across issues | assigned, see 5.6 |
 
-The page is the unit of analysis and of search. The story is a grouping
-built on top of it, later.
+The page is the unit of analysis and of search: one record per page, also
+when a page mixes a strip with unrelated text. The story is a grouping built
+on top of it, later.
 
 ## 4. The library index
 
@@ -77,7 +81,7 @@ The store is chosen in 4.1.
 | Content | Source | If the file is lost |
 |---|---|---|
 | Inventory: documents, pages, paths, image size | the folders | rebuilt by a scan |
-| Analysis: transcription, description, vectors | paid calls | paid again |
+| Analysis: readings, answers, vectors | paid calls | paid again |
 | Annotations: corrections, tags, saved searches | the researcher | gone |
 
   So the file is user data. `gallica library export` writes the analysis and
@@ -90,10 +94,11 @@ The store is chosen in 4.1.
 |---|---|
 | `documents` | ARK, title, date, periodical, path |
 | `pages` | document, view, image path, variant, pixel size, content hash (`blake3`) |
-| `analyses` | page, stage, model, prompt version, the record as JSON, cost |
+| `readings` | page, model, prompt version, the core record as JSON, cost |
+| `answers` | page, grid, question and its version, the value, who gave it (model or researcher), cost |
 | `texts` | page, full-text index of transcription and description |
 | `vectors` | page, model, the embedding |
-| `annotations` | page, corrected fields, tags, notes |
+| `annotations` | page, corrections of the core record, tags, notes |
 | `stories` | title, author, the ordered pages |
 
 - **Vectors without a vector database.** At 100,000 pages and about 1,000
@@ -147,97 +152,164 @@ estimate, progress, pause and resume, and it stops on a refusal.
 | Stage | Does | Cost |
 |---|---|---|
 | 0. Inventory | finds pages on disk | none |
-| 1. Triage | decides whether the page is worth analysing: does it carry an illustrated story, a manuscript page, an image? | none or very small |
-| 2. Reading | transcribes the text in reading order and describes the content, as one structured record | the main cost |
-| 3. Embedding | turns the record into a vector | small |
+| 1. Triage | decides whether the page is worth analysing: does it carry an illustrated story, a manuscript page, an image? | none or small |
+| 2. Reading | transcribes the text and describes the content: the core record | the main cost |
+| 3. Answers | answers the questions of a grid, from the image during the reading or from the stored record later | none to small |
+| 4. Embedding | turns the record into a vector | small |
 
 Each stage only handles pages the previous one kept, and each result is
-stored on its own, so a later stage can be redone without the earlier ones.
+stored on its own, so a stage can be redone without the others.
 
-### 5.2 The page record
+### 5.2 The core record
 
-What stage 2 returns, as JSON that follows a schema (structured output):
+What every reading returns, whatever the research. Search, the reader and
+stories depend on it, so the tool defines it:
 
 | Field | Content |
 |---|---|
 | `kind` | illustrated story, comic strip, illustration, text, advertisement, cover, manuscript, other |
 | `story` | title as printed, author and illustrator if named, episode marks ("à suivre", "suite", a number) |
 | `transcription` | the text, in reading order, with captions and balloons told apart |
-| `summary` | what happens on the page, in a few sentences |
-| `setting` | the period depicted (not the date of publication), the place, with the visual evidence |
-| `characters` | for each: name if given, gender, age group, role in the action, social position, what they do |
-| `themes` | free keywords |
-| `style` | layout (panels, single image), text in captions or in balloons, colour, technique |
-| `confidence` | where the model was unsure |
+| `description` | what is shown and what happens, in neutral terms and in detail: who, doing what, where, dressed how, in what kind of image |
+| `confidence` | where the model was unsure, unreadable text |
 
-The fields `kind`, `setting.period` and `characters.gender` use closed
-lists, so they can be filtered exactly. The reference question becomes:
-kind is a story, period depicted is medieval, at least one female character.
-The semantic search then ranks inside that set.
+The record is written in French, the language of the material and of the
+researcher's queries. The values of `kind` are identifiers.
 
-The prompt and the schema carry a version. Changing them does not
-invalidate existing records: pages are re-analysed only on request.
+The description is deliberately richer than a summary: it is what later
+questions are answered from without paying for the image again.
 
-### 5.3 Models
+### 5.3 Grids: the researcher's questions
 
-Through [mistral-rs](https://crates.io/crates/mistral-rs), which has the
-calls needed: `ocr().process`, `chat().complete` with images and a response
-schema, `embeddings().create`, and the `batch()` jobs.
+Everything analytical is asked by the user, in a **grid**: a TOML file in
+`grids/` of the library, with one entry per question.
 
-Which model reads a page best, and whether one multimodal call can replace
-OCR followed by a description, is decided by the experiment of section 9.
-The embeddings are made from text (the transcription and the description).
-The model names are settings, not constants.
+```toml
+# grids/personnages-feminins.toml
+title = "Personnages féminins dans les récits médiévaux"
 
-Analysis sits behind a trait in the core, with the Mistral implementation in
-its own crate. Tests use a fake, or a mock server at `base_url`: they never
-call the real API. Another provider, or a local model, is another
-implementation.
+[[question]]
+id = "epoque"
+ask = "À quelle époque se déroule l'action représentée ? (pas la date de publication)"
+answer = { one_of = ["antiquite", "moyen-age", "epoque-moderne", "contemporain", "indetermine"] }
 
-### 5.4 Stories
+[[question]]
+id = "personnages"
+ask = "Liste des personnages qui agissent sur cette page."
+answer = { list_of = { nom = "text", genre = { one_of = ["femme", "homme", "indetermine"] }, role = "text" } }
 
-Later, and built from the page records: consecutive pages and issues with
+[[question]]
+id = "heroine"
+ask = "Le personnage principal est-il une femme ou une fille ?"
+answer = "yes_no"
+```
+
+- **Forms of answer:** one value of a list, yes or no, free text, a number,
+  or a list of entries made of those. A closed answer becomes a search
+  filter without more work. The reference question of section 1 is then:
+  `epoque` is `moyen-age`, and one of `personnages` has `genre` `femme`.
+- **Several grids** live in one library and apply to the same pages: one
+  per line of research. A grid is applied to a selection of pages, not
+  necessarily to all.
+- **A grid grows.** Each question has its own version, taken from its text
+  and its form. Adding a question, or changing one, asks only that question
+  again, only where the grid was applied. The answers of an older version
+  are kept and marked as such, never mixed with the new ones.
+- **Where the answer comes from.** A question asked when the page is read
+  is answered from the image, in the same call. A question added later is
+  first answered from the stored transcription and description, by a text
+  call that costs a fraction of a reading. The user can ask for the image
+  to be looked at again, for the questions the description cannot answer.
+- **Written with help.** A grid is expected to be drafted by an assistant
+  with the researcher. `gallica library grid check` validates a file and
+  shows the schema sent to the model and what applying it would cost.
+- **Corrections.** The researcher can overrule any answer. A corrected
+  answer is kept through re-analysis.
+
+### 5.4 Models
+
+Through [mistral-rs](https://crates.io/crates/mistral-rs). Two ways to read
+a page exist in the API, and the experiment of section 9 chooses:
+
+| Way | Call | Note |
+|---|---|---|
+| OCR with annotations | `ocr().process` with `document_annotation_format` and `document_annotation_prompt`, and `bbox_annotation_format` for each image found on the page | transcription and structured record in one call; the annotation of each image region may suit pages that mix content |
+| Multimodal chat | `chat().complete` with the image and a response schema | more freedom in the prompt |
+
+Embeddings are made from text (the record and the answers) with
+`embeddings().create`. Model names are settings, not constants.
+
+**Batch by default.** An analysis job goes through `batch()`: it is cheaper
+and nothing waits for it. Direct calls are for what the user waits for: the
+page open in the reader, and the embedding of a search query.
+
+Analysis sits behind a trait in the core, with the Mistral implementation
+in its own crate. Tests use a fake, or a mock server at `base_url`: they
+never call the real API. Another provider, or a local model, would be
+another implementation. None is planned.
+
+### 5.5 What may be sent, and with which key
+
+- **Rights.** Only pages of a document whose record declares the public
+  domain (`dc:rights`, already read by the SDK) are sent to a provider. The
+  plan lists the documents left out, and the user can allow one of them
+  explicitly. If this stops too much of real corpora, it becomes a warning
+  acknowledged once.
+- **The key** is read from `MISTRAL_API_KEY` if set. Otherwise, if the
+  settings say so, from the keychain of the system (the `keyring` crate),
+  where `gallica library key set` stores it. It is never written to the
+  settings file, to `job.json` or to a log. A server without a keychain uses
+  the variable.
+
+### 5.6 Stories
+
+Later, and built from the core records: consecutive pages and issues with
 the same story title or matching episode marks are proposed as one story.
 The researcher confirms, splits or merges. Nothing depends on it before.
 
 ## 6. Cost
 
-The target is up to 100,000 pages. Cost is designed for, in this order:
+The target is up to 100,000 pages, starting small. Cost is designed for, in
+this order:
 
 1. **Choose what to analyse.** Analysis is asked for a periodical, a range
    of years, or a selection. Never for the whole library by default.
 2. **Estimate first.** As `plan` does for downloads: the number of pages per
    stage, the expected cost from the prices in the settings, and the time.
-   A budget setting stops the job when it is reached.
-3. **Triage before reading.** A page of plain text or advertisements is not
-   sent to stage 2. How to triage for free or nearly is an open question
-   (section 12).
-4. **Batch.** Jobs that can wait go through the batch API.
-5. **Smallest image that works.** The default preview (about 1024×1536) is
+3. **A budget** in the settings stops any job when it is reached.
+4. **Batch**, as said in 5.4.
+5. **Triage before reading.** A page of plain text or advertisements is not
+   read. Triage may itself cost a small call per page, when that is clearly
+   less than the readings it avoids: the plan shows both figures.
+6. **Read once, ask often.** The reading is the expensive call and happens
+   once per page. Questions added later are answered from its text.
+7. **Smallest image that works.** The default preview (about 1024×1536) is
    what is already on disk. A larger image is fetched only for pages whose
    record reports unreadable text, because the BnF allows about ten of those
    a minute.
-6. **Sample.** `--sample N` analyses N pages spread over the selection, to
+8. **Sample.** `--sample N` analyses N pages spread over the selection, to
    see the quality and the real cost before the rest.
 
 The store records the cost of each call, so the library can report what a
-corpus has cost.
+corpus, a grid or a question has cost.
 
 ## 7. Search and corpus building
 
 - **Hybrid.** A query runs as a keyword search on the full-text index and as
   a semantic search on the vectors, and the two rankings are merged. A name
   ("Bécassine") is a keyword matter. "A girl disguised as a page" is not.
-- **Filters** on the closed fields, the periodical and the dates.
+- **Filters** on `kind`, on the closed answers of any grid, on the
+  periodical and on the dates.
 - **Without a key**, keyword search and filters still work on what was
   analysed before. The semantic part needs one call per query, to embed it.
-- **A result** shows the page image, the story title, the summary, the
+- **A result** shows the page image, the story title, the description, the
   matching passage, and why it matched.
 - **A corpus is the product.** The researcher keeps results in a named
   collection, tags and corrects them, and exports the collection as CSV
-  (`csv`) or JSON: one row per page with the ARK, the Gallica URL of the page, the date,
-  the record and the annotations. A saved search can be run again after more
-  pages are analysed.
+  (`csv`) or JSON: one row per page with the ARK, the Gallica URL of the
+  page, the date, the record, the answers of the chosen grids and the
+  annotations. A saved search can be run again after more pages are
+  analysed.
 
 ## 8. Interfaces
 
@@ -247,83 +319,109 @@ corpus has cost.
 |---|---|
 | `gallica library scan` | updates the inventory from the folders |
 | `gallica library plan <selection>` | what an analysis would process and cost |
-| `gallica library analyse <selection>` | runs it (`--sample`, `--budget`, `--stage`) |
+| `gallica library analyse <selection>` | reads the pages, and applies `--grid` if given (`--sample`, `--budget`, `--stage`) |
+| `gallica library grid list` / `check` / `apply` | the grids of 5.3 |
 | `gallica library search <query>` | results as text or `--json` |
-| `gallica library show <ark> <view>` | the record of a page |
+| `gallica library show <ark> <view>` | the record and the answers of a page |
+| `gallica library key set` / `clear` | the key in the keychain |
 | `gallica library export` / `import` | the backup of section 4, as JSON lines, compressed (`flate2`) |
 
 Exit codes as in SPEC.md, with 3 also for a provider that refuses the key.
 
 ### 8.2 MCP
 
-Two read-only tools, `library_search` and `library_page`, so that an
-assistant can work on the researcher's corpus. Analysis is not offered as a
-tool: it spends the user's money.
+| Tool | Does | Spends |
+|---|---|---|
+| `library_search` | searches the library | at most the embedding of the query |
+| `library_page` | the record and the answers of a page | nothing |
+| `library_plan` | what an analysis would cost | nothing |
+| `library_analyse` | reads pages or applies a grid | within the MCP budget |
+
+The MCP budget is a setting of its own, separate from the budget of the
+user's own jobs: an amount per request and an amount per day. An assistant
+cannot read or change it. A request above it is refused with the estimate,
+so that the assistant can ask the user or narrow the selection. The rule of
+5.5 on rights applies, and no tool allows a document left out.
+
+An assistant can also write a grid file, which is how grids are expected to
+be drafted. Applying it is `library_analyse`.
 
 ### 8.3 Desktop: the reader
 
+Built in egui, as the rest of the application: one toolkit, and the release
+builds stay as they are. The default look of egui is not kept. The reader
+comes with a theme of its own (colours, type, spacing), applied to the whole
+application.
+
 | View | Shows |
 |---|---|
-| Library | periodicals and documents on disk, how much of each is analysed |
+| Library | periodicals and documents on disk, how much of each is read, the grids and where they are applied |
 | Search | the query, the filters, the results as a grid of pages |
-| Page | the image with zoom and pan, the record beside it, editable, and the next and previous page of the issue or of the story |
+| Page | the image with zoom and pan, the record and the answers beside it, editable, and the next and previous page of the issue or of the story |
 | Collections | the corpora, their export |
 | Gallica | the search window of SPEC.md 5.3, with previews, to find and download more |
 
 The terminal UI gets the library and search lists, not the reader.
 
-### 8.4 Toolkit
-
-Open. The reader is where egui is weakest (text, large images, long grids),
-but egui is what the release pipeline is built around (OpenGL, the MinGW
-cross build for Windows, glibc 2.28). The candidates, all listed on
-blessed.rs:
-
-| Toolkit | Why consider it |
-|---|---|
-| `egui` | what exists: no migration, known to build everywhere we ship |
-| `gpui` | the text and layout quality of Zed, redraws only on change |
-| `slint` | declarative, good text, a software renderer for weak machines |
-
-It is decided by a spike: the Page view alone, in each, judged on the zoom
-of a large image, text selection in the record, and whether the Windows and
-Linux release builds still work. The core does not depend on the outcome.
-
 ## 9. First step: an experiment
+
+To do. It waits for the pages, and is to be run on a machine with a
+display, where the results can be looked at next to the images.
 
 Before any of the above is built, check that the search is worth building.
 
-1. About 100 pages already on disk, from *Les Belles Images* and *La Semaine
-   de Suzette*, of different years, chosen by someone who knows them.
-2. A draft of the prompt and schema of 5.2, run on them. In an example or a
-   scratch crate, outside the workspace's releases.
-3. Twenty real queries, the reference question first.
+1. **Pages:** about 100, from issues of *Les Belles Images* and *La Semaine
+   de Suzette* that the researcher names by ARK. Among them, pages known to
+   hold stories set in the Middle Ages with female characters, stories that
+   are not, and pages with no story: what is found, missed and wrongly
+   returned can then be counted.
+2. **Queries:** about twenty that the researcher would really type, the
+   reference question first.
+3. **Code:** a small program in `experiments/` of this repository, outside
+   the workspace and the releases. It reads the downloaded pages, runs a
+   draft of the core record and of one grid, and writes the results beside
+   the images.
+4. **Budget:** a ceiling of 10 euros of API calls, at which it stops.
 
-It answers: is the record right often enough, which model and image size are
-needed, does one call suffice, is the page the right unit, and what a page
-costs. Sections 5 and 6 are revised with the results.
+It answers:
+
+- Is the core record right often enough, and the description rich enough to
+  answer a question added afterwards?
+- OCR with annotations or multimodal chat (5.4)? Which model, which image
+  size?
+- Is one record per page enough for pages that mix content?
+- What does a page cost, read directly and in batch, and what does a
+  question cost when answered from text?
+- Can triage be done for free, or cheaply enough?
+
+Sections 5 and 6 are revised with the results.
 
 ## 10. Implementation order
 
 1. The experiment of section 9.
 2. The three checks of 4.1, then the index and `library scan`, without any
    AI.
-3. Analysis behind its trait, the Mistral crate, `library plan` and
-   `analyse`.
-4. Search: full text, vectors, filters, `library search`, the MCP tools.
-5. Collections, annotations, export and import.
-6. The toolkit spike, then the reader.
-7. Stories.
+3. Analysis behind its trait, the Mistral crate, the key, the rule on
+   rights, `library plan` and `analyse`: the core record only.
+4. Grids: the file format, `grid check` and `apply`, answers from the image
+   and from text.
+5. Search: full text, vectors, filters, `library search`, the MCP tools and
+   their budget.
+6. Collections, annotations, export and import.
+7. The reader and the theme.
+8. Stories.
 
-Each step is usable on its own from the command line.
+Each step is usable on its own from the command line. Export and import of
+what is stored come with step 3, as 4.1 requires.
 
 ## 11. Testing
 
 As in SPEC.md: no test touches the network. The index is tested on the
 existing fixtures laid out in a temporary directory. Analysis is tested with
 a fake that returns recorded records, and the Mistral crate against a mock
-server. Search quality is not a unit test: the pages and queries of the
-experiment are kept as an evaluation set, run by hand when the prompt or a
+server. Grid files are tested as data: parsing, the schema generated, the
+versions. Search quality is not a unit test: the pages and queries of the
+experiment are kept as an evaluation set, run by hand when a prompt or a
 model changes.
 
 ## 12. Open questions
@@ -332,21 +430,17 @@ model changes.
    a minute: twelve days for 100,000 pages. Alternatives: a measure made
    locally on the image, or a cheap model on a small thumbnail. To be tried
    in the experiment.
-2. **Rights.** Analysis sends page images to a third party. Most of the
-   material is in the public domain, but some periodicals run late enough
-   that it is not certain, and the BnF's conditions of use apply. What the
-   tool should say or check before sending is to be decided.
-3. **The page as unit.** A page with a strip and an unrelated text gives a
-   mixed record. If the experiment shows it hurts, the record becomes a list
-   of items per page.
-4. **The store.** Turso or the fallback: the checks of 4.1 decide. If the
+2. **Answers from text.** How often can a new question be answered from the
+   stored description, and how does the tool know when it cannot? To be
+   measured in the experiment.
+3. **The store.** Turso or the fallback: the checks of 4.1 decide. If the
    fallback is taken, the bundled SQLite is C code in the Windows cross
    build and the zig build, which is expected to work and to be checked.
-5. **Languages.** The material is French. Should the records be written in
-   French, so that keyword search matches the researcher's words, or in
-   English? Proposal: French, with the closed lists language-neutral.
-6. **Several machines.** Export and import cover a move. Two people working
+4. **Embeddings and grids.** Is the vector of a page made from the core
+   record alone, or also from the answers? The first never changes when a
+   grid does. The second searches better on what the researcher asked.
+5. **Several machines.** Export and import cover a move. Two people working
    on one corpus are out of scope for now.
-7. **Changing the embedding model** means embedding everything again. Cheap,
+6. **Changing the embedding model** means embedding everything again. Cheap,
    but the vectors of two models cannot be mixed: the store keeps the model
    with each vector and the search uses one.
