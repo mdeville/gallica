@@ -89,6 +89,12 @@
               pkgs.gh
               pkgs.shellcheck
             ]
+            # scripts/demo-gif.py
+            ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+              pkgs.ffmpeg-headless
+              pkgs.python3
+              pkgs.xvfb
+            ]
             ++ nativeBuildInputs
             ++ libs.gui
             ++ libs.darwin;

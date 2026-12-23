@@ -29,7 +29,7 @@ Tests run against a local mock server; nothing talks to the BnF.
 
 `scripts/demo-gif.py ~/Gallica target/demo.gif` records a GIF of the library of
 the GUI on a folder of downloads, which it only reads. It runs on Linux, inside
-the dev shell, and needs `Xvfb` and `ffmpeg`, which the shell does not provide.
+the dev shell.
 
 ## Releasing
 

@@ -5,7 +5,7 @@ LIBRARY is a folder of downloads, with text saved for the search to find
 something. It is only read: the application gets a temporary folder of links to
 it, and temporary settings. Gallica is not contacted.
 
-Needs Xvfb and ffmpeg. The clicks are at fixed places of the window: adjust
+Needs Xvfb and ffmpeg, which the dev shell has. The clicks are at fixed places of the window: adjust
 them in `demo` when the layout changes. DEMO_WORD is the word searched, and
 DEMO_SCAN_SECONDS how long a first scan is given.
 """
