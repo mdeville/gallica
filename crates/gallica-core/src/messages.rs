@@ -1,7 +1,7 @@
 //! Actions (from the user), events (from the engine) and commands (to the
 //! engine).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,6 +91,10 @@ pub enum Action {
     Quit,
 }
 
+/// The items downloaded already with the settings of the plan, with their
+/// number of views.
+pub type Present = HashMap<ItemId, u32>;
+
 /// What the engine reports.
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -107,6 +111,8 @@ pub enum Event {
         request: RequestId,
         /// The plan.
         result: Result<Plan, Failure>,
+        /// The items there already.
+        present: Present,
     },
     /// Work on an item started.
     ItemStarted(ItemId),
@@ -136,6 +142,13 @@ pub enum Event {
         view: u32,
         /// Why.
         error: String,
+    },
+    /// What is on disk of the plan was looked up again.
+    ItemsChecked {
+        /// The request answered.
+        request: RequestId,
+        /// The items there already.
+        present: Present,
     },
     /// Work on an item finished.
     ItemFinished {
@@ -238,6 +251,17 @@ pub enum Command {
         /// The resolved target.
         resolved: Resolved,
         /// Settings (years, max issues, variant...).
+        settings: Settings,
+    },
+    /// Look up which items of the plan are on disk already.
+    CheckItems {
+        /// Comes back with the answer.
+        request: RequestId,
+        /// The resolved target.
+        resolved: Resolved,
+        /// The plan.
+        plan: Arc<Plan>,
+        /// Settings (folder, variant...).
         settings: Settings,
     },
     /// Start a run.

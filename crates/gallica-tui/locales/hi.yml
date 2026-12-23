@@ -125,3 +125,4 @@ _version: 1
 "%{count} pages": "%{count} पृष्ठ"
 "Queue: leave out / take back the selected item": "कतार: चुने गए आइटम को छोड़ें / वापस लें"
 "Log: clear": "लॉग: साफ़ करें"
+"%{count} more are already downloaded": "%{count} और पहले से डाउनलोड हैं"

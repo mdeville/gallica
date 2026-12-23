@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Key, RichText, Ui, Vec2};
-use egui_extras::{Column, TableBuilder};
+use egui_extras::Column;
 use gallica_core::gallica::Ark;
 use gallica_core::library::{
     CollectionEntry, CorpusFormat, DocumentEntry, LIBRARY_FILE, PageCard, PageHit, PageResults,
@@ -21,6 +21,7 @@ use gallica_core::{
 use rust_i18n::t;
 
 use crate::app::GuiApp;
+use crate::list::{List, Selection};
 use crate::panels::{GREEN, RED, YELLOW};
 use crate::thumbs::{Thumbnail, Thumbnails};
 use crate::viewer::Viewer;
@@ -136,8 +137,10 @@ impl NoteEditor {
 /// What can be deleted.
 enum Deletion {
     Collection(String),
-    /// With its files.
-    Document(DocumentEntry),
+    /// With their files.
+    Documents(Vec<DocumentEntry>),
+    /// All the documents of a title, with their files.
+    Title(TitleEntry),
 }
 
 /// GUI-only state of the library.
@@ -150,6 +153,8 @@ pub struct LibraryView {
     /// The title and the document selected.
     title: Option<String>,
     document: Option<Ark>,
+    /// The documents selected, by ARK name.
+    documents: Selection<String>,
     form: Form,
     /// The latest search of the search tab.
     query: Option<PageQuery>,
@@ -193,6 +198,7 @@ impl Default for LibraryView {
             root: PathBuf::new(),
             title: None,
             document: None,
+            documents: Selection::default(),
             form: Form::default(),
             query: None,
             collection: None,
@@ -405,6 +411,7 @@ fn apply(app: &mut GuiApp, todo: Todo) {
         Todo::Title(title) => {
             app.gui.library.title = Some(title.ark.clone());
             app.gui.library.document = None;
+            app.gui.library.documents.clear();
             if let Ok(ark) = Ark::new(title.ark) {
                 app.dispatch(Action::Library(LibraryRequest::Documents(ark)));
             }

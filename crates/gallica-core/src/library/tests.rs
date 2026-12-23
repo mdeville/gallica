@@ -647,7 +647,7 @@ fn deletes_a_document_and_not_what_was_written_about_it() {
         remove: false,
     };
     assert_eq!(count(&root, tag), 1);
-    let delete = || LibraryRequest::DeleteDocument(ark(ISSUE));
+    let delete = || LibraryRequest::DeleteDocuments(vec![ark(ISSUE)]);
 
     // Something else took the place of the folder since the scan.
     let metadata = root.path().join(FOLDER).join("metadata.json");
@@ -657,7 +657,8 @@ fn deletes_a_document_and_not_what_was_written_about_it() {
     assert!(root.path().join(FOLDER).join("f0001.jpg").is_file());
     fs::write(&metadata, saved).unwrap();
 
-    assert_eq!(count(&root, delete()), 8);
+    let deleted = LibraryAnswer::Deleted(vec![ark(ISSUE)]);
+    assert_eq!(ask(&root, delete()), deleted);
     assert!(!root.path().join(FOLDER).exists());
     assert!(!root.path().join(PERIODICAL).join("1921").exists());
     assert!(
@@ -675,4 +676,45 @@ fn deletes_a_document_and_not_what_was_written_about_it() {
         panic!()
     };
     assert_eq!(card.tags, ["vu"]);
+}
+
+#[test]
+fn deletes_a_title_and_nothing_else() {
+    let root = library();
+    let other = "bpt6k961264r";
+    let single = "bpt6k9612654";
+    let folder = format!("{PERIODICAL}/1922/1922-01-05 {other}");
+    document(root.path(), &folder, other, "1922-01-05", 2);
+    document(root.path(), &format!("{single} - Seul"), single, "1900", 1);
+    rescan(&root);
+    let top = root.path().join(PERIODICAL);
+    fs::write(top.join("mine.txt"), "").unwrap();
+    let delete = |name| LibraryRequest::DeleteTitle(ark(name));
+
+    // One folder is not what the library says: nothing is deleted.
+    let metadata = root.path().join(&folder).join("metadata.json");
+    let saved = fs::read(&metadata).unwrap();
+    fs::remove_file(&metadata).unwrap();
+    assert!(run(root.path(), delete("cb327110547")).is_err());
+    assert!(root.path().join(FOLDER).is_dir());
+    fs::write(&metadata, saved).unwrap();
+
+    // An issue downloaded by itself is one of the periodical too.
+    let deleted = LibraryAnswer::Deleted(vec![ark(single), ark(ISSUE), ark(other)]);
+    assert_eq!(ask(&root, delete("cb327110547")), deleted);
+    assert!(!top.join("1921").exists() && !top.join("1922").exists());
+    assert!(top.join("mine.txt").is_file(), "not from a download");
+
+    // With nothing else in it, the folder goes too.
+    document(root.path(), FOLDER, ISSUE, "1921-11-03", 8);
+    rescan(&root);
+    fs::remove_file(top.join("mine.txt")).unwrap();
+    ask(&root, delete("cb327110547"));
+    assert!(!top.exists());
+
+    assert_eq!(
+        ask(&root, LibraryRequest::Titles),
+        LibraryAnswer::Titles(vec![])
+    );
+    assert!(root.path().join(crate::library::LIBRARY_FILE).is_file());
 }

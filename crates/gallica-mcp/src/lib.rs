@@ -249,6 +249,9 @@ pub struct PlanReport {
     pub output_dir: String,
     /// Number of items: issues of a periodical, or the one document.
     pub items_total: usize,
+    /// How many of them are on disk already with these settings. They are not
+    /// downloaded again, and what follows is about the others.
+    pub items_downloaded: usize,
     /// Number of views. A guess when `views_known` is false.
     pub views: u64,
     /// Whether `views` was counted rather than guessed.
@@ -275,6 +278,8 @@ pub struct PlanReport {
 /// One item of a plan.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct PlanEntry {
+    /// Whether it is on disk already with these settings.
+    pub downloaded: bool,
     /// The ARK name.
     pub ark: String,
     /// Date of the issue, or its year.
@@ -1133,12 +1138,19 @@ impl Session {
             ));
         }
         summary.push('.');
+        if state.present_count() > 0 {
+            summary.push_str(&format!(
+                " {} more are already downloaded.",
+                state.present_count()
+            ));
+        }
         Ok(PlanReport {
             target: self.target_info()?,
             variant: settings.variant.to_string(),
             variant_description: settings.variant.description(),
             output_dir: settings.output_dir.display().to_string(),
-            items_total: est.items,
+            items_total: plan.items.len(),
+            items_downloaded: state.present_count(),
             views: est.views,
             views_known: est.views_known,
             metadata_requests: est.metadata_requests,
@@ -1152,6 +1164,7 @@ impl Session {
                 .iter()
                 .take(MAX_PLAN_ITEMS)
                 .map(|item| PlanEntry {
+                    downloaded: state.is_present(item.id),
                     ark: item.ark.name().to_string(),
                     date: item
                         .date

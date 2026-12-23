@@ -112,3 +112,4 @@ _version: 1
 "A run is in progress; cancel it before deleting a document": "下载正在进行；请先取消再删除文献"
 "%{folder} is not the folder of %{ark} any more: scan the library again": "%{folder} 已不是 %{ark} 的文件夹：请重新扫描文献库"
 "Could not delete %{folder}: %{error}": "无法删除 %{folder}：%{error}"
+"%{count} already downloaded": "已下载 %{count} 项"

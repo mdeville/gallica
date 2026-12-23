@@ -355,8 +355,11 @@ Full-resolution runs open a confirmation dialog with the time estimate.
   picker for the output directory (`rfd`, see open questions).
 - `CentralPanel`: Queue as a `TableBuilder`. A checkbox leaves an item out of
   the download, also during a run if it has not started. Shift and Ctrl select
-  several rows, and the context menu acts on all of them. The row clicked last
-  shows its views as thumbnails when `done`; a click opens one in the library.
+  several rows, and the context menu acts on all of them (`list.rs`, shared
+  with the documents of the library). The items on disk already with the same
+  settings are shown as skipped and do not count in the estimate: the engine
+  looks them up when it plans, and again when the variant, the text, the
+  overwriting or the folder changes. The row clicked last shows its views as thumbnails when `done`; a click opens one in the library.
 - `TopBottomPanel::bottom`: Progress with buttons, and a collapsible Log.
 - Menu: File (Search the catalogue, Open job, Start or Stop MCP server,
   Settings file location, Quit), Help (About, the BnF quotas page). While the
@@ -375,8 +378,10 @@ The menu bar starts with a switch between these panels, "Downloads", and the
   left) and the text. `←→` turn the page, `Esc` goes back.
 
 The context menu of a document reads it, opens its folder, makes it the target
-or deletes it from the disk, once confirmed and never during a run. What was
-written about its pages stays.
+or deletes it from the disk, once confirmed and never during a run. Several
+documents can be selected and deleted, and the menu of a title deletes all of
+them, with the folder if nothing else is in it. What was written about the
+pages stays.
 
 Once there is a library, it is scanned when it is first shown, after each run,
 and every minute at most while it is shown or items are being downloaded.

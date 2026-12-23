@@ -46,6 +46,20 @@ impl AppState {
         self.left_out.contains(&item.ark)
     }
 
+    /// `true` when an item is on disk already with these settings, and was not
+    /// downloaded by the current run.
+    pub fn is_present(&self, id: ItemId) -> bool {
+        let item = self.run.items.get(id);
+        item.is_some_and(|it| it.status == ItemStatus::Skipped)
+    }
+
+    /// Number of items on disk already, as [`AppState::is_present`].
+    pub fn present_count(&self) -> usize {
+        (0..self.run.items.len())
+            .filter(|id| self.is_present(*id))
+            .count()
+    }
+
     /// What to show as the state of an item.
     pub fn status_label(&self, item: &PlanItem) -> Cow<'static, str> {
         match self.run.items.get(item.id).map(|it| it.status) {

@@ -342,6 +342,7 @@ fn print_json(answer: &LibraryAnswer) {
         LibraryAnswer::Page(card) => print_value(card),
         LibraryAnswer::Collections(collections) => print_value(collections),
         LibraryAnswer::Count(count) => print_value(count),
+        LibraryAnswer::Deleted(_) => unreachable!("no command asks for it"),
     }
 }
 
@@ -356,7 +357,9 @@ fn print(command: &LibraryCommand, answer: &LibraryAnswer) {
     match answer {
         LibraryAnswer::Titles(titles) => print_titles(titles),
         LibraryAnswer::Documents(documents) => print_documents(documents),
-        LibraryAnswer::DocumentPages(_) => unreachable!("no command asks for it"),
+        LibraryAnswer::DocumentPages(_) | LibraryAnswer::Deleted(_) => {
+            unreachable!("no command asks for it")
+        }
         LibraryAnswer::Pages(results) => print_pages(results),
         LibraryAnswer::Page(card) => print_card(card),
         LibraryAnswer::Collections(collections) => print_collections(collections),

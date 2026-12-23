@@ -52,6 +52,17 @@ fn downloaded(root: &Path) {
     std::fs::write(dir.join("text.txt"), "un\u{c}Deux chevaliers\u{c}trois").unwrap();
 }
 
+/// A second issue, without images.
+fn another_issue(root: &Path) {
+    let year = root.join("cb327110547 - Les Belles images/1921");
+    let other = year.join("1921-11-10 bpt6k961264r");
+    std::fs::create_dir(&other).unwrap();
+    let metadata = year.join(format!("1921-11-03 {ISSUE}/metadata.json"));
+    let metadata = std::fs::read_to_string(metadata).unwrap();
+    let metadata = metadata.replace(ISSUE, "bpt6k961264r");
+    std::fs::write(other.join("metadata.json"), metadata).unwrap();
+}
+
 struct Gui {
     harness: Harness<'static, GuiApp>,
     _runtime: tokio::runtime::Runtime,
@@ -379,14 +390,7 @@ fn a_download_enters_the_library_by_itself() {
         scan.done().map(|report| report.documents)
     };
     gui.until("scan", |h| documents(h) == Some(1));
-    // A second issue, as another run would leave it.
-    let year = root.path().join("cb327110547 - Les Belles images/1921");
-    let other = year.join("1921-11-10 bpt6k961264r");
-    std::fs::create_dir(&other).unwrap();
-    let metadata = year.join(format!("1921-11-03 {ISSUE}/metadata.json"));
-    let metadata = std::fs::read_to_string(metadata).unwrap();
-    let metadata = metadata.replace(ISSUE, "bpt6k961264r");
-    std::fs::write(other.join("metadata.json"), metadata).unwrap();
+    another_issue(root.path());
     // Not at once: a minute has to go by.
     for _ in 0..5 {
         gui.harness.step();
@@ -395,4 +399,42 @@ fn a_download_enters_the_library_by_itself() {
     let view = &mut gui.harness.state_mut().gui.library;
     view.refreshed = view.refreshed.and_then(|at| at.checked_sub(REFRESH));
     gui.until("the second issue", |h| documents(h) == Some(2));
+}
+
+#[test]
+fn deletes_several_documents_or_a_whole_title() {
+    use egui::{Modifiers, PointerButton};
+    let root = tempfile::tempdir().unwrap();
+    let title = "Les Belles images\n1921  ·  2 documents, 3 pages  ·  2 incomplete";
+    let top = root.path().join("cb327110547 - Les Belles images");
+    let mut gui = Gui::new(root.path());
+    for whole in [false, true] {
+        downloaded(root.path());
+        another_issue(root.path());
+        let scan = if whole { "↻ Scan" } else { "Scan the folder" };
+        gui.click(scan);
+        gui.until_shown(title);
+        if whole {
+            // Without opening it first.
+            let title = gui.harness.get_by_label(title).rect().center();
+            gui.press(title, PointerButton::Secondary, Modifiers::NONE);
+            gui.click("Delete…");
+            gui.until_shown("all of its 2 documents and 3 pages");
+        } else {
+            gui.click(title);
+            gui.until_shown("bpt6k961264r");
+            let at = |name| gui.harness.get_by_label(name).rect().center();
+            let (first, second) = (at(ISSUE), at("bpt6k961264r"));
+            gui.press(first, PointerButton::Primary, Modifiers::NONE);
+            gui.press(second, PointerButton::Primary, Modifiers::SHIFT);
+            gui.press(first, PointerButton::Secondary, Modifiers::NONE);
+            gui.click("Delete 2 documents…");
+            gui.until_shown("Delete 2 documents and their 3 pages");
+        }
+        gui.click("Yes");
+        gui.until("deleted", |h| h.query_by_label(title).is_none());
+        assert!(!top.join("1921").exists());
+        assert_eq!(top.exists(), !whole);
+        assert!(gui.harness.state().gui.library.title.is_none() || !whole);
+    }
 }

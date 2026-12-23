@@ -125,3 +125,4 @@ _version: 1
 "%{count} pages": "%{count} pages"
 "Queue: leave out / take back the selected item": "File : exclure / reprendre l'élément choisi"
 "Log: clear": "Journal : vider"
+"%{count} more are already downloaded": "%{count} autres sont déjà téléchargés"

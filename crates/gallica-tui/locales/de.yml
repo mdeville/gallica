@@ -125,3 +125,4 @@ _version: 1
 "%{count} pages": "%{count} Seiten"
 "Queue: leave out / take back the selected item": "Warteschlange: gewählten Eintrag auslassen / aufnehmen"
 "Log: clear": "Protokoll: leeren"
+"%{count} more are already downloaded": "%{count} weitere sind bereits heruntergeladen"

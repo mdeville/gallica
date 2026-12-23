@@ -112,3 +112,4 @@ _version: 1
 "A run is in progress; cancel it before deleting a document": "डाउनलोड जारी है; दस्तावेज़ हटाने से पहले इसे रद्द करें"
 "%{folder} is not the folder of %{ark} any more: scan the library again": "%{folder} अब %{ark} का फ़ोल्डर नहीं है: लाइब्रेरी को फिर से स्कैन करें"
 "Could not delete %{folder}: %{error}": "%{folder} हटाया नहीं जा सका: %{error}"
+"%{count} already downloaded": "%{count} पहले से डाउनलोड"

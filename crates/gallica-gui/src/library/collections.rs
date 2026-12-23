@@ -75,11 +75,22 @@ pub(super) fn confirm_delete(app: &mut GuiApp, ctx: &egui::Context, todo: &mut V
             "Delete the collection \"%{name}\"? Its pages stay in the library.",
             name = name
         ),
-        Some(Deletion::Document(document)) => t!(
+        Some(Deletion::Title(title)) => t!(
+            "Delete \"%{title}\" from the disk, all of its %{documents} documents and %{pages} pages? They are deleted for good, with all there is in their folders. Tags and notes are kept, for when they are downloaded again.",
+            title = title.title.as_deref().unwrap_or(&title.ark),
+            documents = format::count(title.documents),
+            pages = format::count(title.pages)
+        ),
+        Some(Deletion::Documents(documents)) if documents.len() != 1 => t!(
+            "Delete %{documents} documents and their %{pages} pages from the disk? They are deleted for good, with all there is in their folders. Tags and notes are kept, for when they are downloaded again.",
+            documents = documents.len(),
+            pages = format::count(documents.iter().map(|d| d.pages).sum())
+        ),
+        Some(Deletion::Documents(documents)) => t!(
             "Delete %{ark} and its %{count} pages from the disk? The folder %{folder} is deleted for good, with all there is in it. Tags and notes are kept, for when it is downloaded again.",
-            ark = document.ark,
-            count = document.pages,
-            folder = document.path
+            ark = documents[0].ark,
+            count = documents[0].pages,
+            folder = documents[0].path
         ),
     };
     let mut answer = None;
@@ -101,21 +112,33 @@ pub(super) fn confirm_delete(app: &mut GuiApp, ctx: &egui::Context, todo: &mut V
             });
         });
     if let Some(yes) = answer {
-        let deletion = app.gui.library.deleting.take();
-        if let (true, Some(Deletion::Document(document))) = (yes, &deletion)
-            && let Ok(ark) = Ark::new(document.ark.clone())
-        {
-            app.gui.library.document.take_if(|shown| *shown == ark);
-            todo.push(Todo::Ask(LibraryRequest::DeleteDocument(ark)));
-        }
-        if let (true, Some(Deletion::Collection(name))) = (yes, deletion) {
-            // Its pages are no longer asked for, the filter included.
-            let form = &mut app.gui.library.form;
-            form.collection.take_if(|c| *c == name);
-            let query = &mut app.gui.library.query;
-            query.take_if(|q| q.collection.as_ref() == Some(&name));
-            app.gui.library.collection = None;
-            todo.push(Todo::Ask(LibraryRequest::DeleteCollection(name)));
+        let deletion = app.gui.library.deleting.take().filter(|_| yes);
+        let view = &mut app.gui.library;
+        match deletion {
+            None => {}
+            Some(Deletion::Documents(documents)) => {
+                let arks = documents.into_iter().filter_map(|d| Ark::new(d.ark).ok());
+                let arks: Vec<Ark> = arks.collect();
+                view.document.take_if(|shown| arks.contains(shown));
+                view.documents.clear();
+                todo.push(Todo::Ask(LibraryRequest::DeleteDocuments(arks)));
+            }
+            Some(Deletion::Title(title)) => {
+                if view.title.take_if(|shown| *shown == title.ark).is_some() {
+                    view.document = None;
+                    view.documents.clear();
+                }
+                if let Ok(ark) = Ark::new(title.ark) {
+                    todo.push(Todo::Ask(LibraryRequest::DeleteTitle(ark)));
+                }
+            }
+            Some(Deletion::Collection(name)) => {
+                // Its pages are no longer asked for, the filter included.
+                view.form.collection.take_if(|c| *c == name);
+                view.query.take_if(|q| q.collection.as_ref() == Some(&name));
+                view.collection = None;
+                todo.push(Todo::Ask(LibraryRequest::DeleteCollection(name)));
+            }
         }
     }
 }

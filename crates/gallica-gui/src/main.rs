@@ -8,6 +8,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 mod app;
 mod fonts;
 mod library;
+mod list;
 mod menu;
 mod panels;
 mod queue;

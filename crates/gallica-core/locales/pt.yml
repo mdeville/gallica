@@ -112,3 +112,4 @@ _version: 1
 "A run is in progress; cancel it before deleting a document": "Há um download em andamento; cancele-o antes de excluir um documento"
 "%{folder} is not the folder of %{ark} any more: scan the library again": "%{folder} não é mais a pasta de %{ark}: analise a biblioteca novamente"
 "Could not delete %{folder}: %{error}": "Não foi possível excluir %{folder}: %{error}"
+"%{count} already downloaded": "%{count} já baixados"

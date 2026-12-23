@@ -112,3 +112,4 @@ _version: 1
 "A run is in progress; cancel it before deleting a document": "Идёт загрузка; отмените её, прежде чем удалять документ"
 "%{folder} is not the folder of %{ark} any more: scan the library again": "%{folder} больше не папка %{ark}: просканируйте библиотеку заново"
 "Could not delete %{folder}: %{error}": "Не удалось удалить %{folder}: %{error}"
+"%{count} already downloaded": "уже загружено: %{count}"

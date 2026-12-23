@@ -125,3 +125,4 @@ _version: 1
 "%{count} pages": "%{count} 页"
 "Queue: leave out / take back the selected item": "队列：排除 / 恢复所选项"
 "Log: clear": "日志：清空"
+"%{count} more are already downloaded": "另有 %{count} 项已下载"

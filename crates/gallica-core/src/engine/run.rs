@@ -19,7 +19,7 @@ use crate::files::is_fatal;
 use crate::job::{self, DoneMarker, ItemMetadata, JobFile, PeriodicalFile};
 use crate::layout;
 use crate::log::LogLevel;
-use crate::messages::{Event, ItemOutcome};
+use crate::messages::{Event, ItemOutcome, Present};
 use crate::settings::{Settings, VariantSpec};
 use crate::state::{ItemId, Plan, PlanItem, Resolved};
 
@@ -254,21 +254,10 @@ impl Run {
     fn prepare(&self, item: &PlanItem, dir: &Path) -> Preparation {
         let client = self.client.clone();
         let ark = item.ark.clone();
-        let done_path = dir.join(layout::DONE_FILE);
-        let (overwrite, variant, save_text) = (
-            self.settings.overwrite,
-            self.settings.variant,
-            self.settings.save_text,
-        );
+        let there = views_present(dir, &self.settings);
         AbortOnDropHandle::new(tokio::spawn(async move {
-            if !overwrite
-                && let Ok(marker) = job::read_json::<DoneMarker>(&done_path)
-                && marker.variant == variant
-                && (marker.text || !save_text)
-            {
-                return Ok(Prepared::Done {
-                    views: marker.views,
-                });
+            if let Some(views) = there {
+                return Ok(Prepared::Done { views });
             }
             let (record, pagination) =
                 tokio::try_join!(client.oai_record(&ark), client.pagination(&ark))?;
@@ -412,6 +401,29 @@ impl Run {
             },
         }
     }
+}
+
+/// Views of the item in a folder, if it is complete there with these settings:
+/// it is not downloaded again.
+fn views_present(dir: &Path, settings: &Settings) -> Option<u32> {
+    if settings.overwrite {
+        return None;
+    }
+    let marker = job::read_json::<DoneMarker>(&dir.join(layout::DONE_FILE)).ok()?;
+    let same = marker.variant == settings.variant && (marker.text || !settings.save_text);
+    same.then_some(marker.views)
+}
+
+/// The items a run would skip. Reads a file per item.
+pub(super) fn present(resolved: &Resolved, items: &[PlanItem], settings: &Settings) -> Present {
+    let target_dir = layout::target_dir(&settings.output_dir, resolved);
+    items
+        .iter()
+        .filter_map(|item| {
+            let dir = layout::item_dir(&target_dir, resolved, item);
+            Some((item.id, views_present(&dir, settings)?))
+        })
+        .collect()
 }
 
 /// Each view with the width of its master image, when the page list has it:

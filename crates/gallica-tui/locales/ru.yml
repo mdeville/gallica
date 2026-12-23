@@ -125,3 +125,4 @@ _version: 1
 "%{count} pages": "страниц: %{count}"
 "Queue: leave out / take back the selected item": "Очередь: исключить / вернуть выбранное"
 "Log: clear": "Журнал: очистить"
+"%{count} more are already downloaded": "ещё %{count} уже загружено"

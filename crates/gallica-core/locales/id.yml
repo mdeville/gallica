@@ -112,3 +112,4 @@ _version: 1
 "A run is in progress; cancel it before deleting a document": "Unduhan sedang berjalan; batalkan sebelum menghapus dokumen"
 "%{folder} is not the folder of %{ark} any more: scan the library again": "%{folder} bukan lagi folder %{ark}: pindai ulang pustaka"
 "Could not delete %{folder}: %{error}": "Tidak dapat menghapus %{folder}: %{error}"
+"%{count} already downloaded": "%{count} sudah diunduh"

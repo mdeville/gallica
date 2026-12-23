@@ -125,3 +125,4 @@ _version: 1
 "%{count} pages": "%{count} páginas"
 "Queue: leave out / take back the selected item": "Fila: excluir / retomar o item escolhido"
 "Log: clear": "Registro: limpar"
+"%{count} more are already downloaded": "outros %{count} já foram baixados"

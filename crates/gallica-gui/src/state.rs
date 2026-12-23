@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use gallica_core::{AppState, Confirm, SearchForm, VariantSpec, format};
 
 use crate::library::LibraryView;
-use crate::queue::Selection;
+use crate::list::Selection;
 use crate::thumbs::Thumbnails;
 
 /// Width suggested for the `width:<px>` variant.
@@ -95,7 +95,7 @@ pub struct GuiState {
     /// Text buffers.
     pub buffers: Buffers,
     /// The rows of the queue selected.
-    pub selection: Selection,
+    pub selection: Selection<gallica_core::ItemId>,
     /// Pending question.
     pub confirm: Option<Confirm>,
     /// About window shown.

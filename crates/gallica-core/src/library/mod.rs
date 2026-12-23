@@ -14,7 +14,7 @@ mod scan;
 mod store;
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gallica::Ark;
@@ -66,9 +66,11 @@ pub enum LibraryRequest {
     Documents(Ark),
     /// The pages of one document on disk, in order.
     DocumentPages(Ark),
-    /// Delete the folder of a document, with all there is in it. What the
-    /// user wrote about its pages stays, for when it is downloaded again.
-    DeleteDocument(Ark),
+    /// Delete the folders of documents, with all there is in them. What the
+    /// user wrote about their pages stays, for when they are downloaded again.
+    DeleteDocuments(Vec<Ark>),
+    /// Delete the documents of a periodical, or one document, the same way.
+    DeleteTitle(Ark),
     /// Find pages.
     Search(PageQuery),
     /// All that is known of one page.
@@ -141,7 +143,10 @@ pub enum LibraryAnswer {
     Page(Box<PageCard>),
     /// To [`LibraryRequest::Collections`].
     Collections(Vec<CollectionEntry>),
-    /// To the requests that change or write something: how many entries were
+    /// To [`LibraryRequest::DeleteDocuments`] and
+    /// [`LibraryRequest::DeleteTitle`]: the documents deleted.
+    Deleted(Vec<Ark>),
+    /// To the other requests that change or write something: how many entries were
     /// changed or written.
     Count(u64),
 }
@@ -393,7 +398,8 @@ impl LibraryRequest {
             | LibraryRequest::Note { .. }
             | LibraryRequest::Collect { .. }
             | LibraryRequest::DeleteCollection(_)
-            | LibraryRequest::DeleteDocument(_)
+            | LibraryRequest::DeleteDocuments(_)
+            | LibraryRequest::DeleteTitle(_)
             | LibraryRequest::ExportCollection { .. }
             | LibraryRequest::Backup { .. }
             | LibraryRequest::Restore(_) => Topic::Change,
@@ -491,32 +497,39 @@ impl LibraryState {
             return vec![];
         };
         asked.running = false;
+        let mut deleted = vec![];
         match result {
-            Ok(answer) => asked.answer = Some(answer),
+            Ok(answer) => {
+                if let LibraryAnswer::Deleted(arks) = &answer {
+                    deleted.clone_from(arks);
+                }
+                asked.answer = Some(answer);
+            }
             Err(failure) => {
                 asked.answer = None;
                 asked.failure = Some(failure);
                 return vec![];
             }
         }
-        let request = asked.request.clone();
-        if request.changes_the_library() {
-            if let LibraryRequest::DeleteDocument(ark) = &request {
-                self.forget(ark);
-            }
+        if asked.request.changes_the_library() {
+            self.forget(&deleted);
             self.to_refresh()
         } else {
             vec![]
         }
     }
 
-    /// Forgets what was asked about a document that is no longer there.
-    fn forget(&mut self, ark: &Ark) {
+    /// Forgets what was asked about documents that are no longer there.
+    fn forget(&mut self, deleted: &[Ark]) {
+        if deleted.is_empty() {
+            return;
+        }
+        let gone = |name: &str| deleted.iter().any(|ark| ark.name() == name);
         self.asked.retain(|_, asked| match &asked.request {
-            LibraryRequest::DocumentPages(of) | LibraryRequest::Page(of, _) => of != ark,
-            // It was the last one of its title.
+            LibraryRequest::DocumentPages(of) | LibraryRequest::Page(of, _) => !gone(of.name()),
+            // They were the last ones of their title.
             LibraryRequest::Documents(_) => match &asked.answer {
-                Some(LibraryAnswer::Documents(d)) => d.iter().any(|d| d.ark != ark.name()),
+                Some(LibraryAnswer::Documents(d)) => d.iter().any(|d| !gone(&d.ark)),
                 _ => true,
             },
             _ => true,
@@ -557,8 +570,8 @@ pub fn page_url(ark: &str, view: Option<u32>) -> String {
     }
 }
 
-/// Deletes the folder of a document. Returns the number of pages it had.
-fn delete_document(root: &Path, store: &mut Store, ark: &Ark) -> Result<u64> {
+/// The folder of a document, to delete it.
+fn folder_of(root: &Path, store: &Store, ark: &Ark) -> Result<PathBuf> {
     let missing = || LibraryError::new(t!("%{ark} is not in the library", ark = ark.name()));
     let document = store.document(ark.name())?.ok_or_else(missing)?;
     let dir = root.join(&document.path);
@@ -576,19 +589,73 @@ fn delete_document(root: &Path, store: &mut Store, ark: &Ark) -> Result<u64> {
             ark = ark.name()
         )));
     }
-    std::fs::remove_dir_all(&dir).map_err(|e| {
-        LibraryError::new(t!(
-            "Could not delete %{folder}: %{error}",
-            folder = dir.display(),
-            error = e
-        ))
-    })?;
-    // The folder of a year, if this was the last of its issues.
-    if let Some(parent) = dir.parent().filter(|parent| *parent != root) {
-        let _ = std::fs::remove_dir(parent);
+    Ok(dir)
+}
+
+/// Deletes the folders of documents: none of them if one is not what the
+/// library says.
+fn delete_documents(root: &Path, store: &mut Store, arks: &[Ark]) -> Result<()> {
+    let folders: Vec<PathBuf> = arks
+        .iter()
+        .map(|ark| folder_of(root, store, ark))
+        .collect::<Result<_>>()?;
+    let mut deleted = vec![];
+    let mut failure = None;
+    for (ark, dir) in arks.iter().zip(&folders) {
+        if let Err(e) = std::fs::remove_dir_all(dir) {
+            failure = Some(LibraryError::new(t!(
+                "Could not delete %{folder}: %{error}",
+                folder = dir.display(),
+                error = e
+            )));
+            break;
+        }
+        deleted.push(ark.name().to_string());
+        // The folder of a year, if this was the last of its issues.
+        if let Some(parent) = dir.parent().filter(|parent| *parent != root) {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
-    store.remove(&[ark.name().to_string()])?;
-    Ok(document.pages.len() as u64)
+    store.remove(&deleted)?;
+    failure.map_or(Ok(()), Err)
+}
+
+/// Deletes the documents of a title, and the folder of the periodical if
+/// nothing else is in it.
+fn delete_title(root: &Path, store: &mut Store, title: &Ark) -> Result<Vec<Ark>> {
+    let documents = store.documents(title.name())?;
+    // `<title>/<year>/<issue>`: a single document has no folder above it.
+    let tops: BTreeSet<PathBuf> = documents
+        .iter()
+        .filter_map(|document| {
+            let mut parts = Path::new(&document.path).components();
+            let top = parts.next()?;
+            parts.next().map(|_| root.join(top))
+        })
+        .collect();
+    let arks: Vec<Ark> = documents
+        .into_iter()
+        .filter_map(|document| Ark::new(document.ark).ok())
+        .collect();
+    if arks.is_empty() {
+        return Err(LibraryError::new(t!(
+            "%{ark} is not in the library",
+            ark = title.name()
+        )));
+    }
+    delete_documents(root, store, &arks)?;
+    for top in tops {
+        let ours = [layout::PERIODICAL_FILE, layout::JOB_FILE];
+        let only_ours = std::fs::read_dir(&top).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .all(|entry| ours.iter().any(|name| entry.file_name() == *name))
+        });
+        if only_ours {
+            let _ = std::fs::remove_dir_all(&top);
+        }
+    }
+    Ok(arks)
 }
 
 /// Answers a request on the library of an output directory, which must have
@@ -607,8 +674,12 @@ pub fn run(root: &Path, request: LibraryRequest) -> Result<LibraryAnswer> {
             }
             LibraryAnswer::Documents(documents)
         }
-        LibraryRequest::DeleteDocument(ark) => {
-            LibraryAnswer::Count(delete_document(root, &mut store, &ark)?)
+        LibraryRequest::DeleteDocuments(arks) => {
+            delete_documents(root, &mut store, &arks)?;
+            LibraryAnswer::Deleted(arks)
+        }
+        LibraryRequest::DeleteTitle(ark) => {
+            LibraryAnswer::Deleted(delete_title(root, &mut store, &ark)?)
         }
         LibraryRequest::DocumentPages(ark) => {
             LibraryAnswer::DocumentPages(store.document_pages(ark.name())?)

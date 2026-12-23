@@ -17,8 +17,9 @@ use crate::format;
 use crate::job::{self, JobFile};
 use crate::library::{self, LibraryError};
 use crate::log::LogLevel;
-use crate::messages::{Command, Event, Failure};
+use crate::messages::{Command, Event, Failure, Present};
 use crate::settings::Settings;
+use crate::state::{PlanItem, Resolved};
 use query::IssueCache;
 
 /// Sender half of the event channel.
@@ -134,9 +135,26 @@ impl Engine {
                     let result = query::build_plan(&client, &issues, &tx, &resolved, &settings)
                         .await
                         .map_err(failure);
-                    Event::Planned { request, result }
+                    let present = match &result {
+                        Ok(plan) => present(resolved, plan.items.clone(), settings).await,
+                        Err(_) => Present::default(),
+                    };
+                    Event::Planned {
+                        request,
+                        result,
+                        present,
+                    }
                 });
             }
+            Command::CheckItems {
+                request,
+                resolved,
+                plan,
+                settings,
+            } => self.query(async move {
+                let present = present(resolved, plan.items.clone(), settings).await;
+                Event::ItemsChecked { request, present }
+            }),
             Command::StartRun {
                 resolved,
                 plan,
@@ -383,4 +401,10 @@ pub(crate) fn failure(e: SdkError) -> Failure {
         blocked: is_blocked(&e),
         message: e.to_string(),
     }
+}
+/// The items a run would skip, looked up beside the async tasks.
+async fn present(resolved: Resolved, items: Vec<PlanItem>, settings: Settings) -> Present {
+    tokio::task::spawn_blocking(move || run::present(&resolved, &items, &settings))
+        .await
+        .unwrap_or_default()
 }

@@ -39,7 +39,7 @@ pub use library::{
     ScanReport, Topic,
 };
 pub use log::{LogBuffer, LogEntry, LogLevel, Verbosity};
-pub use messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
+pub use messages::{Action, Command, Event, Failure, ItemOutcome, Present, RequestId};
 pub use prompt::Confirm;
 pub use search::{
     DocumentKind, Lookup, SearchForm, SearchHit, SearchPage, SearchRequest, Searches, TextMatches,

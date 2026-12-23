@@ -480,6 +480,13 @@ impl Driver {
             ));
         }
         println!("      {cost}");
+        let present = self.app.state.present_count();
+        if present > 0 {
+            println!(
+                "      {}",
+                t!("%{count} more are already downloaded", count = present)
+            );
+        }
         println!(
             "      {}",
             t!("into %{folder}", folder = settings.output_dir.display())
@@ -488,7 +495,12 @@ impl Driver {
             const MAX: usize = 60;
             for item in plan.items.iter().take(MAX) {
                 println!(
-                    "  {:<12} {:<16} {}",
+                    "{} {:<12} {:<16} {}",
+                    if self.app.state.is_present(item.id) {
+                        "✓"
+                    } else {
+                        " "
+                    },
                     item.date
                         .map(|d| d.to_string())
                         .or_else(|| item.year.map(|y| y.to_string()))

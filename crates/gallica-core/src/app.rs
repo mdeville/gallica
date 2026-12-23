@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use rust_i18n::t;
 
-use crate::library::LibraryRequest;
+use crate::library::{LibraryAnswer, LibraryRequest};
 use crate::log::{self, LogLevel};
-use crate::messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
+use crate::messages::{Action, Command, Event, Failure, ItemOutcome, Present, RequestId};
 use crate::plan;
 use crate::search::Lookup;
 use crate::settings::Settings;
@@ -264,7 +264,9 @@ impl App {
                     root: s.settings.output_dir.clone(),
                 }]
             }
-            Action::Library(LibraryRequest::DeleteDocument(_)) if s.run.phase.is_active() => {
+            Action::Library(
+                LibraryRequest::DeleteDocuments(_) | LibraryRequest::DeleteTitle(_),
+            ) if s.run.phase.is_active() => {
                 self.log(
                     LogLevel::Warn,
                     t!("A run is in progress; cancel it before deleting a document"),
@@ -315,6 +317,7 @@ impl App {
         match event {
             Event::Resolved { request, .. }
             | Event::Planned { request, .. }
+            | Event::ItemsChecked { request, .. }
             | Event::JobLoaded { request, .. }
                 if request != self.request =>
             {
@@ -345,9 +348,22 @@ impl App {
                 vec![]
             }
             Event::Planned {
-                result: Ok(plan), ..
+                result: Ok(plan),
+                present,
+                ..
             } => {
-                self.set_plan(plan);
+                self.set_plan(plan.items, &present);
+                self.log_plan();
+                vec![]
+            }
+            Event::ItemsChecked { present, .. } => {
+                // A run that started since looks by itself.
+                if self.state.run.phase == Phase::Ready
+                    && let Some(plan) = self.state.plan.clone()
+                {
+                    self.set_plan(plan.items.clone(), &present);
+                    self.log_plan();
+                }
                 vec![]
             }
             Event::Planned { result: Err(e), .. } => {
@@ -363,8 +379,12 @@ impl App {
                 self.state.run.current = Some(id);
                 let counted = self.is_counted(id);
                 if let Some(it) = self.state.run.items.get_mut(id) {
-                    it.status = ItemStatus::Fetching;
-                    it.error = None;
+                    // What was found on disk before may be gone.
+                    *it = ItemState {
+                        status: ItemStatus::Fetching,
+                        total_views: it.total_views,
+                        ..Default::default()
+                    };
                 }
                 // It was left out too late.
                 if !counted {
@@ -499,7 +519,7 @@ impl App {
                 };
                 s.plan = Some(job.plan);
                 self.log(LogLevel::Info, t!("Job loaded; Start resumes it"));
-                vec![]
+                self.check_items()
             }
             Event::JobLoaded { result: Err(e), .. } => {
                 self.log(
@@ -514,8 +534,13 @@ impl App {
                 if let Err(e) = &result {
                     self.log(LogLevel::Error, e.message.clone());
                 }
+                let deleted = matches!(result, Ok(LibraryAnswer::Deleted(_)));
                 let again = self.state.library.answer(request, result);
-                self.ask_library_again(again)
+                let mut commands = self.ask_library_again(again);
+                if deleted {
+                    commands.extend(self.check_items());
+                }
+                commands
             }
             Event::LibraryScanning { request, .. } | Event::LibraryScanned { request, .. }
                 if !self.state.library.is_scan(request) =>
@@ -626,34 +651,55 @@ impl App {
             return vec![];
         }
         let before = self.state.settings.clone();
+        let planned = self.state.plan.is_some() && self.state.run.phase != Phase::Planning;
         f(&mut self.state.settings);
         f(&mut self.saved);
         let s = &self.state;
         let after = &s.settings;
         let items_changed = before.years != after.years || before.max_issues != after.max_issues;
         let cost_changed = before.variant != after.variant || before.save_text != after.save_text;
-        let Some(resolved) = &s.target.resolved else {
+        let files_changed =
+            before.output_dir != after.output_dir || before.overwrite != after.overwrite;
+        if s.target.resolved.is_none() {
             return vec![];
-        };
+        }
         match &s.plan {
-            // The same items at another cost: nothing to ask.
-            Some(plan) if cost_changed && !items_changed && s.run.phase != Phase::Planning => {
+            // The same items at another cost: nothing to ask of Gallica.
+            Some(plan) if planned && !items_changed && (cost_changed || files_changed) => {
                 let items = plan.items.clone();
-                let estimate = plan::estimate(resolved, &items, after);
-                self.set_plan(Plan { items, estimate });
-                vec![]
+                self.set_plan(items, &Present::default());
+                self.check_items()
             }
             _ if cost_changed || items_changed => self.build_plan(),
+            _ if files_changed && s.run.phase == Phase::Planning => self.build_plan(),
             _ => vec![],
         }
     }
 
-    /// The cost of the plan without what is left out.
+    /// Looks up again which items of the plan are on disk.
+    fn check_items(&mut self) -> Vec<Command> {
+        let s = &self.state;
+        let (Some(resolved), Some(plan)) = (s.target.resolved.clone(), s.plan.clone()) else {
+            return vec![];
+        };
+        if s.run.phase != Phase::Ready {
+            return vec![];
+        }
+        let settings = s.settings.clone();
+        vec![Command::CheckItems {
+            request: self.next_request(),
+            resolved,
+            plan,
+            settings,
+        }]
+    }
+
+    /// The cost of the plan without what is left out or on disk already.
     fn estimate(&self, items: &[PlanItem]) -> Option<Estimate> {
         let s = &self.state;
         let resolved = s.target.resolved.as_ref()?;
         let mut wanted = items.to_vec();
-        wanted.retain(|item| !s.is_left_out(item));
+        wanted.retain(|item| !s.is_left_out(item) && !s.is_present(item.id));
         Some(plan::estimate(resolved, &wanted, &s.settings))
     }
 
@@ -664,7 +710,9 @@ impl App {
             return vec![];
         };
         for &id in items {
-            let fetching = s.run.items.get(id).map(|it| it.status) == Some(ItemStatus::Fetching);
+            // Nor is there anything to leave out of what is there already.
+            let fetching = s.run.items.get(id).map(|it| it.status) == Some(ItemStatus::Fetching)
+                || (out && s.is_present(id));
             let Some(item) = plan.items.get(id).filter(|_| !fetching) else {
                 continue;
             };
@@ -721,12 +769,30 @@ impl App {
     }
 
     /// Takes a new plan, ready to start.
-    fn set_plan(&mut self, mut plan: Plan) {
-        if plan.items.iter().any(|item| self.state.is_left_out(item))
-            && let Some(estimate) = self.estimate(&plan.items)
-        {
-            plan.estimate = estimate;
+    fn set_plan(&mut self, items: Vec<PlanItem>, present: &Present) {
+        let states = items.iter().map(|item| match present.get(&item.id) {
+            Some(&views) => ItemState {
+                status: ItemStatus::Skipped,
+                done_views: views,
+                total_views: Some(views),
+                ..Default::default()
+            },
+            None => ItemState::default(),
+        });
+        self.state.run = Run {
+            phase: Phase::Ready,
+            items: states.collect(),
+            ..Default::default()
+        };
+        if let Some(estimate) = self.estimate(&items) {
+            self.state.plan = Some(Arc::new(Plan { items, estimate }));
         }
+    }
+
+    fn log_plan(&mut self) {
+        let Some(plan) = self.state.plan.clone() else {
+            return;
+        };
         let est = &plan.estimate;
         let requests = est.metadata_requests + est.image_requests + est.text_requests;
         let mut msg = if est.views_known {
@@ -749,13 +815,12 @@ impl App {
             msg.push_str(", ");
             msg.push_str(&t!("at least %{time}", time = crate::format::duration(min)));
         }
+        let present = self.state.present_count();
+        if present > 0 {
+            msg.push_str(", ");
+            msg.push_str(&t!("%{count} already downloaded", count = present));
+        }
         self.log(LogLevel::Info, msg);
-        self.state.run = Run {
-            phase: Phase::Ready,
-            items: vec![ItemState::default(); plan.items.len()],
-            ..Default::default()
-        };
-        self.state.plan = Some(Arc::new(plan));
     }
 
     /// Records the number of views of an item and adjusts the total.
@@ -819,6 +884,8 @@ impl App {
                 Some(retried) if !retried.contains(&i) => {
                     s.run.items.get(i).cloned().unwrap_or_default()
                 }
+                // The run looks at those too, without a request.
+                None if s.is_present(i) && !s.is_left_out(&plan.items[i]) => s.run.items[i].clone(),
                 _ => ItemState::default(),
             })
             .collect();
@@ -832,11 +899,12 @@ impl App {
             self.log(LogLevel::Warn, t!("Every item is left out of the download"));
             return vec![];
         }
-        let kept_done = items
+        let kept: Vec<&ItemState> = items
             .iter()
-            .filter(|it| it.status != ItemStatus::Pending)
-            .count();
-        let kept_views: u64 = items.iter().map(|it| it.done_views as u64).sum();
+            .filter(|it| retried.is_some() && it.status != ItemStatus::Pending)
+            .collect();
+        let kept_done = kept.len();
+        let kept_views: u64 = kept.iter().map(|it| it.done_views as u64).sum();
         s.run = Run {
             phase: Phase::Running,
             items,
@@ -940,6 +1008,7 @@ mod tests {
         app.apply(Event::Planned {
             request: app.request,
             result: Ok(plan()),
+            present: Present::default(),
         });
     }
 
@@ -1055,13 +1124,17 @@ mod tests {
     fn settings_changes_replan_and_are_blocked_while_running() {
         let mut app = ready_app();
         // Another variant only changes the cost: no request is needed.
-        assert!(app.update(Action::SetVariant(VariantSpec::Full)).is_empty());
+        let commands = app.update(Action::SetVariant(VariantSpec::Full));
+        assert!(matches!(*commands, [Command::CheckItems { .. }]));
         assert_eq!(app.state.run.phase, Phase::Ready);
         let estimate = &app.state.plan.as_ref().unwrap().estimate;
         assert_eq!(estimate.image_class, QuotaClass::IiifImage);
         assert!(
-            app.update(Action::SetOverwrite(true)).is_empty(),
-            "does not change the plan"
+            matches!(
+                *app.update(Action::SetOverwrite(true)),
+                [Command::CheckItems { .. }]
+            ),
+            "the plan is the same, what is there no longer counts"
         );
         assert!(app.update(Action::SetYears(Some((1930, 1920)))).len() == 1);
         assert_eq!(app.state.settings.years, Some((1920, 1930)));
@@ -1105,6 +1178,7 @@ mod tests {
         app.apply(Event::Planned {
             request: first,
             result: Ok(plan()),
+            present: Present::default(),
         });
         assert_eq!(app.state.run.phase, Phase::Planning);
         planned(&mut app);
@@ -1112,6 +1186,7 @@ mod tests {
         app.apply(Event::Planned {
             request: first,
             result: Ok(plan()),
+            present: Present::default(),
         });
         assert_eq!(app.state.run.phase, Phase::Running);
         assert!(

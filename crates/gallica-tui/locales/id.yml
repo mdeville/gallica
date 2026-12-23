@@ -125,3 +125,4 @@ _version: 1
 "%{count} pages": "%{count} halaman"
 "Queue: leave out / take back the selected item": "Antrean: lewati / ambil lagi item terpilih"
 "Log: clear": "Log: kosongkan"
+"%{count} more are already downloaded": "%{count} lainnya sudah diunduh"
