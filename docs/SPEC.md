@@ -359,6 +359,21 @@ Full-resolution runs open a confirmation dialog with the time estimate.
   Settings file location, Quit), Help (About, the BnF quotas page). While the
   MCP server runs, its address shows at the right of the menu bar.
 
+The menu bar starts with a switch between these panels, "Downloads", and the
+"Library", which takes the whole window (SPEC-LIBRARY.md, 8.3):
+
+- Documents: the titles on the left, the documents of the one selected, and
+  the pages of a document as small images.
+- Search the pages: words and filters, the pages found. Ticking some adds them
+  to a collection.
+- Collections: the pages of each, to take out or export as CSV or JSON.
+- A page, opened from any of them: the image with zoom and pan, and beside it
+  the tags, the collections, the note (saved when its field or the page is
+  left) and the text. `←→` turn the page, `Esc` goes back.
+
+The library is scanned when it is first shown and after each run, once the
+user has scanned the folder a first time.
+
 ### 5.3 Search window
 
 Searching the catalogue is a window over the panels in both interfaces, opened

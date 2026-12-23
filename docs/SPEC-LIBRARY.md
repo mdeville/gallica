@@ -1,8 +1,8 @@
 # gallica — research library specification
 
 Status: 2026-12-23. What needs no AI is implemented in the core, the command
-line and the MCP server: the index and its scan (4), keyword search on the
-text of Gallica, tags, notes, collections and backup (7, 8.1, 8.2). The rest
+line, the MCP server and the desktop application: the index and its scan (4), keyword search on the
+text of Gallica, tags, notes, collections and backup (7, 8). The rest
 is a proposal; section 10 says which is which. The crates named
 are those of [blessed.rs](https://blessed.rs) where it has one. It extends
 [SPEC.md](SPEC.md), which stays the reference for downloading.
@@ -441,6 +441,10 @@ be drafted. Applying it is `library_analyse`.
 
 ### 8.3 Desktop: the reader
 
+The first four views below are implemented (`gallica-gui/src/library`), without
+the theme and what depends on the analysis: the records, the grids and the
+stories.
+
 Built in egui, as the rest of the application: one toolkit, and the release
 builds stay as they are. The default look of egui is not kept. The reader
 comes with a theme of its own (colours, type, spacing), applied to the whole
@@ -505,7 +509,8 @@ Sections 5 and 6 are revised with the results.
    *Done:* full text, `library search`, the MCP tools that read.
 6. *Done,* corrections and saved searches aside. Collections, annotations,
    export and import.
-7. The reader and the theme.
+7. The reader and the theme. *Done:* the library, search, page and collections
+   views, with the default look.
 8. Stories.
 
 Each step is usable on its own from the command line. Export and import of

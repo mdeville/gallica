@@ -79,6 +79,10 @@ font from the system.
 
 ### The library
 
+The GUI has it under "Library", at the top left: browse and read the pages,
+search their text, tag and annotate them, gather them in collections. On the
+command line:
+
 `gallica library` works on what was downloaded to the output folder. It never
 contacts Gallica.
 

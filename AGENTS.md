@@ -4,9 +4,9 @@ Bulk downloader for Gallica (the BnF's digital library). `README.md` covers
 usage, `CONTRIBUTING.md` building and releasing, `docs/SPEC.md` the
 application design. `docs/SPEC-LIBRARY.md` specifies a research library: the
 index, keyword search, annotations and collections are implemented
-(`gallica_core::library`, `gallica library`), the AI analysis and the reader
-are not. The spec's code blocks are
-sketches: where they differ from the code, the code is right.
+(`gallica_core::library`, `gallica library`, `gallica-gui/src/library`), the AI
+analysis is not. The spec's code blocks are sketches: where they differ from
+the code, the code is right.
 
 ## Commands
 
@@ -92,8 +92,10 @@ Behaviour to preserve:
   crate needs them.
 - The tests of `gallica-mcp` over a mock Gallica are in `crates/gallica-tui/tests/mcp.rs`,
   beside the mock they share with the headless tests.
-- The TUI is tested with ratatui's `TestBackend`. The GUI has almost no tests:
-  say so when a GUI change has not been checked by eye.
+- The TUI is tested with ratatui's `TestBackend`. The library
+  of the GUI is tested by clicking through it with `egui_kittest`. The rest of
+  the GUI has almost no tests: say so when a GUI change has not been checked by
+  eye.
 
 ## Dependencies and packaging
 
