@@ -2,12 +2,14 @@
 
 use super::results::cards;
 use super::*;
+use crate::menu;
 
 pub(super) fn documents_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
     let GuiApp {
         core, gui, handle, ..
     } = app;
     let state = &core.state.library;
+    let running = core.state.run.phase.is_active();
     let view = &mut gui.library;
     let titles = match state.get(Topic::Titles).and_then(|a| a.answer.as_ref()) {
         Some(LibraryAnswer::Titles(titles)) => titles.as_slice(),
@@ -23,7 +25,7 @@ pub(super) fn documents_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>)
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     for title in titles {
-                        title_row(ui, title, view.title.as_deref(), todo);
+                        title_row(ui, title, view.title.as_deref(), running, todo);
                     }
                 });
         });
@@ -55,7 +57,7 @@ pub(super) fn documents_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>)
             ui.label(RichText::new(t!("Select a periodical to see its issues.")).weak());
             return;
         }
-        documents_table(ui, documents, view.document.as_ref(), todo);
+        documents_table(ui, documents, view, running, todo);
     });
 }
 
@@ -63,6 +65,7 @@ pub(super) fn title_row(
     ui: &mut Ui,
     title: &TitleEntry,
     selected: Option<&str>,
+    running: bool,
     todo: &mut Vec<Todo>,
 ) {
     let mut lines = egui::text::LayoutJob::default();
@@ -93,6 +96,12 @@ pub(super) fn title_row(
     let row = ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
         ui.add(button)
     });
+    if let Ok(ark) = Ark::new(title.ark.clone()) {
+        row.inner.context_menu(|ui| {
+            target_button(ui, &ark, running, todo);
+            menu::links(ui, &[&ark]);
+        });
+    }
     if row.inner.clicked() {
         todo.push(Todo::Title(title.clone()));
     }
@@ -101,7 +110,8 @@ pub(super) fn title_row(
 pub(super) fn documents_table(
     ui: &mut Ui,
     documents: &[DocumentEntry],
-    selected: Option<&Ark>,
+    view: &mut LibraryView,
+    running: bool,
     todo: &mut Vec<Todo>,
 ) {
     let row_height = 20.0;
@@ -131,7 +141,11 @@ pub(super) fn documents_table(
         .body(|body| {
             body.rows(row_height, documents.len(), |mut row| {
                 let document = &documents[row.index()];
-                row.set_selected(selected.is_some_and(|ark| ark.name() == document.ark));
+                row.set_selected(
+                    view.document
+                        .as_ref()
+                        .is_some_and(|ark| ark.name() == document.ark),
+                );
                 row.col(|ui| {
                     ui.label(document.date.as_deref().unwrap_or(""));
                 });
@@ -151,11 +165,43 @@ pub(super) fn documents_table(
                 row.col(|ui| {
                     ui.label(document.title.as_deref().unwrap_or(""));
                 });
-                if row.response().clicked()
-                    && let Ok(ark) = Ark::new(document.ark.clone())
-                {
+                let Ok(ark) = Ark::new(document.ark.clone()) else {
+                    return;
+                };
+                let response = row.response();
+                response.context_menu(|ui| {
+                    let there = document.pages > 0;
+                    let read = egui::Button::new(t!("Read"));
+                    if ui.add_enabled(there, read).clicked() {
+                        todo.push(Todo::Document(ark.clone()));
+                        todo.push(Todo::Read(ark.clone(), 1));
+                    }
+                    if ui.button(t!("Open the folder")).clicked() {
+                        menu::open_folder(&view.root.join(&document.path));
+                    }
+                    target_button(ui, &ark, running, todo);
+                    menu::links(ui, &[&ark]);
+                    ui.separator();
+                    let delete = egui::Button::new(t!("Delete…"));
+                    if ui.add_enabled(!running, delete).clicked() {
+                        view.deleting = Some(Deletion::Document(document.clone()));
+                    }
+                });
+                if response.clicked() || response.secondary_clicked() {
                     todo.push(Todo::Document(ark));
                 }
             });
         });
+}
+
+/// To download it, again or what is missing.
+fn target_button(ui: &mut Ui, ark: &Ark, running: bool, todo: &mut Vec<Todo>) {
+    let button = egui::Button::new(t!("Use as target"));
+    if ui
+        .add_enabled(!running, button)
+        .on_hover_text(t!("Look it up on Gallica, to download what is missing"))
+        .clicked()
+    {
+        todo.push(Todo::Target(ark.clone()));
+    }
 }

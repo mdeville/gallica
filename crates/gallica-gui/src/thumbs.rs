@@ -72,6 +72,18 @@ impl Thumbnails {
         self.generation += 1;
     }
 
+    /// Forgets the files that were not there, or not whole: they may have
+    /// come since.
+    pub fn forget_missing(&mut self) {
+        let missing = |entry: (&PathBuf, &Thumbnail)| {
+            matches!(entry.1, Thumbnail::Missing).then(|| entry.0.clone())
+        };
+        let missing: Vec<PathBuf> = self.cache.iter().filter_map(missing).collect();
+        for path in missing {
+            self.cache.pop(&path);
+        }
+    }
+
     /// Takes in the images decoded since the last frame.
     pub fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(decoded) = self.rx.try_recv() {

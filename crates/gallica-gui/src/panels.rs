@@ -6,18 +6,17 @@ use std::sync::mpsc;
 use egui::{Color32, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use gallica_core::{
-    Action, Confirm, DocumentKind, ItemState, ItemStatus, LogLevel, Lookup, Phase, SearchPage,
-    TargetStatus, VariantSpec, format, lang,
+    Action, Confirm, DocumentKind, LogLevel, Lookup, Phase, SearchPage, TargetStatus, VariantSpec,
+    format, lang,
 };
 use rust_i18n::t;
 
 use crate::app::{GuiApp, warn};
-use crate::thumbs::{self, Thumbnail};
 
 pub const GREEN: Color32 = Color32::from_rgb(0x3c, 0xb0, 0x43);
 pub const YELLOW: Color32 = Color32::from_rgb(0xd9, 0xa4, 0x00);
 pub const RED: Color32 = Color32::from_rgb(0xd3, 0x3c, 0x3c);
-const BLUE: Color32 = Color32::from_rgb(0x3a, 0x7b, 0xd5);
+pub const BLUE: Color32 = Color32::from_rgb(0x3a, 0x7b, 0xd5);
 
 /// File and Help menus.
 pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
@@ -431,153 +430,6 @@ fn settings(app: &mut GuiApp, ui: &mut Ui) {
             t!("A contact address is required: it is sent to Gallica with every request."),
         );
     }
-}
-
-/// Queue table and thumbnails of the selected item.
-pub fn queue_panel(app: &mut GuiApp, ui: &mut Ui) {
-    egui::CentralPanel::default().show(ui, |ui| {
-        let Some(plan) = app.core.state.plan.clone() else {
-            ui.heading(t!("Queue"));
-            ui.label(RichText::new(t!("The plan appears here once a target is resolved.")).weak());
-            return;
-        };
-        ui.heading(t!("Queue (%{count} items)", count = plan.items.len()));
-        let table_height = ui.available_height() * 0.7;
-        let row_height = 20.0;
-        let mut clicked = None;
-        let default = ItemState::default();
-        egui::ScrollArea::horizontal()
-            .id_salt("queue")
-            .max_height(table_height)
-            .show(ui, |ui| {
-                // Otherwise clicks on the text select it and not the row.
-                ui.style_mut().interaction.selectable_labels = false;
-                TableBuilder::new(ui)
-                    .striped(true)
-                    .sense(egui::Sense::click())
-                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                    .column(Column::exact(90.0))
-                    .column(Column::exact(120.0))
-                    .column(Column::exact(70.0))
-                    .column(Column::exact(70.0))
-                    .column(Column::remainder().at_least(120.0))
-                    .header(row_height, |mut header| {
-                        for h in [
-                            t!("date"),
-                            "ark".into(),
-                            t!("views"),
-                            t!("state"),
-                            t!("progress"),
-                        ] {
-                            header.col(|ui| {
-                                ui.strong(h);
-                            });
-                        }
-                    })
-                    .body(|body| {
-                        body.rows(row_height, plan.items.len(), |mut row| {
-                            let i = row.index();
-                            let item = &plan.items[i];
-                            let st = app.core.state.run.items.get(i).unwrap_or(&default);
-                            row.set_selected(app.gui.selected == Some(i));
-                            let total = st.total_views.or(item.views);
-                            row.col(|ui| {
-                                ui.label(
-                                    item.date
-                                        .map(|d| d.to_string())
-                                        .or_else(|| item.year.map(|y| y.to_string()))
-                                        .unwrap_or_default(),
-                                );
-                            });
-                            row.col(|ui| {
-                                ui.label(item.ark.name());
-                            });
-                            row.col(|ui| {
-                                ui.label(match total {
-                                    Some(t) => format!("{}/{}", st.done_views, t),
-                                    None => String::new(),
-                                });
-                            });
-                            row.col(|ui| {
-                                let color = match st.status {
-                                    ItemStatus::Pending => ui.visuals().weak_text_color(),
-                                    ItemStatus::Fetching => YELLOW,
-                                    ItemStatus::Done => GREEN,
-                                    ItemStatus::Skipped => BLUE,
-                                    ItemStatus::Failed => RED,
-                                };
-                                ui.colored_label(color, st.status.label());
-                            });
-                            row.col(|ui| {
-                                if let Some(t) = total.filter(|t| *t > 0) {
-                                    ui.add(
-                                        egui::ProgressBar::new(st.done_views as f32 / t as f32)
-                                            .desired_width(ui.available_width().max(60.0)),
-                                    );
-                                }
-                            });
-                            if row.response().clicked() {
-                                clicked = Some(i);
-                            }
-                        });
-                    });
-            });
-        if let Some(i) = clicked {
-            app.gui.selected = Some(i);
-        }
-        ui.separator();
-        if let Some(i) = app.gui.selected
-            && let (Some(item), Some(st)) = (plan.items.get(i), app.core.state.run.items.get(i))
-        {
-            ui.horizontal(|ui| {
-                ui.strong(item.ark.name());
-                ui.label(&item.label);
-                if let Some(e) = &st.error {
-                    ui.colored_label(RED, e);
-                }
-            });
-            if matches!(st.status, ItemStatus::Done | ItemStatus::Skipped) {
-                thumbnails(app, ui, &plan, i);
-            }
-        }
-    });
-}
-
-fn thumbnails(app: &mut GuiApp, ui: &mut Ui, plan: &gallica_core::Plan, index: usize) {
-    let Some(resolved) = &app.core.state.target.resolved else {
-        return;
-    };
-    let item = &plan.items[index];
-    let target_dir =
-        gallica_core::layout::target_dir(&app.core.state.settings.output_dir, resolved);
-    let dir = gallica_core::layout::item_dir(&target_dir, resolved, item);
-    let variant = app.core.state.settings.image_variant();
-    let total = app.core.state.run.items[index]
-        .total_views
-        .or(item.views)
-        .unwrap_or(0)
-        .min(40);
-    let ctx = ui.ctx().clone();
-    app.gui.thumbnails.poll(&ctx);
-    egui::ScrollArea::horizontal()
-        .id_salt("thumbs")
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for view in 1..=total {
-                    let path = dir.join(gallica_core::layout::view_file_name(&variant, view));
-                    match app.gui.thumbnails.get(&ctx, &app.handle, &path) {
-                        Thumbnail::Ready(texture) => {
-                            ui.add(egui::Image::new(&texture).fit_to_exact_size(thumbs::SIZE))
-                                .on_hover_text(format!("f{view}"));
-                        }
-                        Thumbnail::Loading => {
-                            ui.add_sized(thumbs::SIZE, egui::Spinner::new());
-                        }
-                        Thumbnail::Missing => {}
-                    }
-                }
-            });
-        });
 }
 
 /// Progress, buttons and log.

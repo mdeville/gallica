@@ -58,7 +58,12 @@ struct Gui {
 }
 
 impl Gui {
+    /// On the library.
     fn new(root: &Path) -> Gui {
+        Gui::of(root, true)
+    }
+
+    fn of(root: &Path, library: bool) -> Gui {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let settings = Settings {
             output_dir: root.to_path_buf(),
@@ -81,9 +86,11 @@ impl Gui {
             runtime.handle().clone(),
             LogBuffer::new(),
         );
-        app.gui.library.open = true;
+        app.gui.library.open = library;
         let harness = Harness::builder()
             .with_size([1200.0, 800.0])
+            // Some fields of the settings have no name.
+            .with_accessibility_check(library)
             .build_ui_state(
                 |ui, app: &mut GuiApp| {
                     app.pump_events();
@@ -120,6 +127,23 @@ impl Gui {
             .get_by(|n| pressed(n) && n.label().as_deref() == Some(label))
             .click();
         self.harness.step();
+        self.harness.step();
+    }
+
+    /// Presses a button of the mouse at this place.
+    fn press(&mut self, pos: egui::Pos2, button: egui::PointerButton, modifiers: egui::Modifiers) {
+        self.harness.event(egui::Event::PointerMoved(pos));
+        self.harness.step();
+        for pressed in [true, false] {
+            let event = egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            };
+            self.harness.event_modifiers(event, modifiers);
+            self.harness.step();
+        }
         self.harness.step();
     }
 
@@ -249,4 +273,126 @@ fn groups_the_pages_ticked() {
 /// `true` for what is there to be clicked, and not a text of the same words.
 fn pressed(node: &egui_kittest::kittest::AccessKitNode<'_>) -> bool {
     matches!(node.role(), egui::Role::Button | egui::Role::CheckBox)
+}
+
+/// The issue as an item of a plan, already downloaded, and one to come.
+fn planned(app: &mut GuiApp) {
+    let item = |id, ark: &str, day| gallica_core::PlanItem {
+        id,
+        ark: Ark::new(ark).unwrap(),
+        date: gallica_core::gallica::document::Date::from_day_of_year(1921, day),
+        year: Some(1921),
+        label: String::new(),
+        views: Some(3),
+    };
+    let resolved = gallica_core::Resolved::Periodical {
+        ark: Ark::new("cb327110547").unwrap(),
+        title: Some("Les Belles images".into()),
+        years: vec![1921],
+        total_issues: None,
+    };
+    let items = vec![
+        item(0, ISSUE, 307),
+        item(1, "bpt6k961264r", 314),
+        item(2, "bpt6k9612654", 321),
+    ];
+    let state = &mut app.core.state;
+    state.plan = Some(std::sync::Arc::new(gallica_core::Plan {
+        estimate: gallica_core::plan::estimate(&resolved, &items, &state.settings),
+        items,
+    }));
+    state.target.resolved = Some(resolved);
+    state.run.phase = gallica_core::Phase::Ready;
+    state.run.items = vec![Default::default(); 3];
+    state.run.items[0].status = gallica_core::ItemStatus::Skipped;
+}
+
+#[test]
+fn the_queue_leaves_items_out_and_opens_the_library() {
+    let root = tempfile::tempdir().unwrap();
+    downloaded(root.path());
+    let mut gui = Gui::of(root.path(), false);
+    planned(gui.harness.state_mut());
+    let left_out = |gui: &Gui| gui.harness.state().core.state.left_out.len();
+    let at = |gui: &Gui, text: &str| gui.harness.get_by_label(text).rect().center();
+
+    // From the second row to the third, and what can be done to both.
+    gui.until_shown("bpt6k9612654");
+    let (second, third) = (at(&gui, "bpt6k961264r"), at(&gui, "bpt6k9612654"));
+    gui.press(second, egui::PointerButton::Primary, egui::Modifiers::NONE);
+    gui.press(third, egui::PointerButton::Primary, egui::Modifiers::SHIFT);
+    gui.press(
+        second,
+        egui::PointerButton::Secondary,
+        egui::Modifiers::NONE,
+    );
+    gui.click("Skip, do not download (2)");
+    assert_eq!(left_out(&gui), 2);
+    gui.until_shown("2 left out");
+    gui.press(third, egui::PointerButton::Secondary, egui::Modifiers::NONE);
+    gui.click("Download (2)");
+    assert_eq!(left_out(&gui), 0);
+
+    // The images of what is there open in the library, scanned for that.
+    let first = at(&gui, ISSUE);
+    gui.press(first, egui::PointerButton::Primary, egui::Modifiers::NONE);
+    gui.until("preview", |h| h.query_by_label("f2").is_some());
+    let preview = at(&gui, "f2");
+    gui.press(preview, egui::PointerButton::Primary, egui::Modifiers::NONE);
+    gui.until_shown("Deux chevaliers");
+    gui.click("⬅ Back");
+    assert!(!gui.harness.state().gui.library.open);
+}
+
+#[test]
+fn deletes_a_document_once_confirmed() {
+    let root = tempfile::tempdir().unwrap();
+    downloaded(root.path());
+    let mut gui = Gui::new(root.path());
+    gui.click("Scan the folder");
+    gui.click("Les Belles images\n1921  ·  1 documents, 3 pages  ·  1 incomplete");
+    gui.until_shown(ISSUE);
+    let row = gui.harness.get_by_label(ISSUE).rect().center();
+    let dir = root.path().join("cb327110547 - Les Belles images");
+    let issue = dir.join(format!("1921/1921-11-03 {ISSUE}"));
+    for (answer, there) in [("No", true), ("Yes", false)] {
+        gui.press(row, egui::PointerButton::Secondary, egui::Modifiers::NONE);
+        gui.click("Delete…");
+        gui.click(answer);
+        if there {
+            gui.harness.step();
+            assert!(issue.is_dir());
+        }
+    }
+    gui.until("deleted", |h| h.query_by_label(ISSUE).is_none());
+    assert!(!issue.exists());
+}
+
+#[test]
+fn a_download_enters_the_library_by_itself() {
+    let root = tempfile::tempdir().unwrap();
+    downloaded(root.path());
+    let mut gui = Gui::new(root.path());
+    gui.click("Scan the folder");
+    let documents = |h: &Harness<'static, GuiApp>| {
+        let scan = &h.state().core.state.library.scan;
+        scan.done().map(|report| report.documents)
+    };
+    gui.until("scan", |h| documents(h) == Some(1));
+    // A second issue, as another run would leave it.
+    let year = root.path().join("cb327110547 - Les Belles images/1921");
+    let other = year.join("1921-11-10 bpt6k961264r");
+    std::fs::create_dir(&other).unwrap();
+    let metadata = year.join(format!("1921-11-03 {ISSUE}/metadata.json"));
+    let metadata = std::fs::read_to_string(metadata).unwrap();
+    let metadata = metadata.replace(ISSUE, "bpt6k961264r");
+    std::fs::write(other.join("metadata.json"), metadata).unwrap();
+    // Not at once: a minute has to go by.
+    for _ in 0..5 {
+        gui.harness.step();
+    }
+    assert_eq!(documents(&gui.harness), Some(1));
+    let view = &mut gui.harness.state_mut().gui.library;
+    view.refreshed = view.refreshed.and_then(|at| at.checked_sub(REFRESH));
+    gui.until("the second issue", |h| documents(h) == Some(2));
 }

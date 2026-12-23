@@ -42,7 +42,7 @@ pub(super) fn collections_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo
             ui.heading(&name);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button(t!("Delete…")).clicked() {
-                    view.deleting = Some(name.clone());
+                    view.deleting = Some(Deletion::Collection(name.clone()));
                 }
                 let idle = view.export.is_none();
                 for (label, format) in [
@@ -69,20 +69,28 @@ pub(super) fn collections_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo
 }
 
 pub(super) fn confirm_delete(app: &mut GuiApp, ctx: &egui::Context, todo: &mut Vec<Todo>) {
-    let Some(name) = app.gui.library.deleting.clone() else {
-        return;
+    let question = match &app.gui.library.deleting {
+        None => return,
+        Some(Deletion::Collection(name)) => t!(
+            "Delete the collection \"%{name}\"? Its pages stay in the library.",
+            name = name
+        ),
+        Some(Deletion::Document(document)) => t!(
+            "Delete %{ark} and its %{count} pages from the disk? The folder %{folder} is deleted for good, with all there is in it. Tags and notes are kept, for when it is downloaded again.",
+            ark = document.ark,
+            count = document.pages,
+            folder = document.path
+        ),
     };
     let mut answer = None;
     egui::Window::new(t!("Confirm"))
-        .id(egui::Id::unique("delete collection"))
+        .id(egui::Id::unique("delete from the library"))
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.label(t!(
-                "Delete the collection \"%{name}\"? Its pages stay in the library.",
-                name = name
-            ));
+            ui.set_max_width(420.0);
+            ui.label(question);
             ui.horizontal(|ui| {
                 if ui.button(t!("Yes")).clicked() {
                     answer = Some(true);
@@ -93,8 +101,14 @@ pub(super) fn confirm_delete(app: &mut GuiApp, ctx: &egui::Context, todo: &mut V
             });
         });
     if let Some(yes) = answer {
-        app.gui.library.deleting = None;
-        if yes {
+        let deletion = app.gui.library.deleting.take();
+        if let (true, Some(Deletion::Document(document))) = (yes, &deletion)
+            && let Ok(ark) = Ark::new(document.ark.clone())
+        {
+            app.gui.library.document.take_if(|shown| *shown == ark);
+            todo.push(Todo::Ask(LibraryRequest::DeleteDocument(ark)));
+        }
+        if let (true, Some(Deletion::Collection(name))) = (yes, deletion) {
             // Its pages are no longer asked for, the filter included.
             let form = &mut app.gui.library.form;
             form.collection.take_if(|c| *c == name);

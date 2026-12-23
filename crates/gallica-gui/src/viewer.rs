@@ -16,6 +16,9 @@ pub struct Viewer {
     whole: f32,
     /// The pixel at the centre, as last drawn.
     centre: Pos2,
+    /// The latest scroll was by points: a trackpad, and not a wheel, which
+    /// goes by lines.
+    trackpad: bool,
 }
 
 impl Viewer {
@@ -41,7 +44,7 @@ impl Viewer {
         if ui
             .button(t!("Whole page"))
             .on_hover_text(t!(
-                "The wheel zooms, dragging moves the page, a double click shows it whole"
+                "The wheel zooms, dragging moves the page, a double click shows it whole. On a trackpad, two fingers move it, and zoom with Ctrl or by pinching where the system allows it."
             ))
             .clicked()
         {
@@ -56,12 +59,26 @@ impl Viewer {
         if response.double_clicked() {
             self.fit();
         }
-        let moved = response.drag_delta();
+        let mut moved = response.drag_delta();
         let pointer = response.hover_pos();
-        let zoom = match pointer {
-            Some(_) => ui.input(|i| (i.smooth_scroll_delta().y / 300.0).exp() * i.zoom_delta()),
-            None => 1.0,
-        };
+        let mut zoom = 1.0;
+        if pointer.is_some() {
+            let scrolled = ui.input(|i| {
+                for event in &i.events {
+                    if let egui::Event::MouseWheel { unit, .. } = event {
+                        self.trackpad = *unit == egui::MouseWheelUnit::Point;
+                    }
+                }
+                // Pinching, and scrolling with Ctrl.
+                zoom = i.zoom_delta();
+                i.smooth_scroll_delta()
+            });
+            if self.trackpad {
+                moved += scrolled;
+            } else {
+                zoom *= (scrolled.y / 300.0).exp();
+            }
+        }
         let image = self.place(area, size, moved, zoom, pointer);
         let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         ui.painter()
@@ -152,5 +169,43 @@ mod tests {
         );
         viewer.fit();
         assert_eq!(viewer.place(AREA, SIZE, Vec2::ZERO, 1.0, None), before);
+    }
+
+    #[test]
+    fn a_trackpad_moves_and_a_wheel_zooms() {
+        use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase};
+        let show = |ui: &mut Ui, (viewer, texture): &mut (Viewer, Option<TextureHandle>)| {
+            let image = || egui::ColorImage::filled([1000, 1500], egui::Color32::WHITE);
+            let ctx = ui.ctx().clone();
+            let texture = texture
+                .get_or_insert_with(|| ctx.load_texture("page", image(), Default::default()));
+            viewer.show(ui, texture);
+        };
+        let mut gui = egui_kittest::Harness::new_ui_state(show, (Viewer::default(), None));
+        gui.hover_at(Pos2::new(100.0, 100.0));
+        gui.run();
+        let scroll = |gui: &mut egui_kittest::Harness<'_, _>, unit, y, modifiers| {
+            let event = Event::MouseWheel {
+                unit,
+                delta: Vec2::new(0.0, y),
+                phase: TouchPhase::Move,
+                source: MouseWheelSource::Unknown,
+                modifiers,
+            };
+            gui.event_modifiers(event, modifiers);
+            gui.run();
+        };
+        scroll(&mut gui, MouseWheelUnit::Line, 5.0, Modifiers::NONE);
+        let (scale, centre) = gui.state().0.look.expect("zoomed in");
+        scroll(&mut gui, MouseWheelUnit::Point, -40.0, Modifiers::NONE);
+        let (after, moved) = gui.state().0.look.expect("still");
+        assert_eq!(after, scale);
+        assert!(moved.y > centre.y, "{centre} {moved}");
+        scroll(&mut gui, MouseWheelUnit::Point, 40.0, Modifiers::COMMAND);
+        assert!(gui.state().0.look.expect("closer").0 > scale);
+        // Pinching.
+        gui.event(Event::Zoom(0.01));
+        gui.run();
+        assert!(gui.state().0.look.is_none(), "whole again");
     }
 }

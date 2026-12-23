@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use egui::{Color32, Key, RichText, Ui, Vec2};
 use egui_extras::{Column, TableBuilder};
@@ -47,6 +48,9 @@ const CARD_TEXT: f32 = 78.0;
 /// Pixels of the image in a page view, at most: enough for the largest
 /// images downloaded, and what every graphics card takes.
 const READING_PIXELS: (u32, u32) = (4096, 4096);
+
+/// Least time between two scans the user did not ask for.
+const REFRESH: Duration = Duration::from_secs(60);
 
 /// The lists beside the open page.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -129,6 +133,13 @@ impl NoteEditor {
     }
 }
 
+/// What can be deleted.
+enum Deletion {
+    Collection(String),
+    /// With its files.
+    Document(DocumentEntry),
+}
+
 /// GUI-only state of the library.
 pub struct LibraryView {
     /// The library is shown, and not the downloads.
@@ -158,8 +169,18 @@ pub struct LibraryView {
     thumbnails: Thumbnails,
     /// The page read and the ones beside it.
     images: Thumbnails,
-    /// A collection to delete, once confirmed.
-    deleting: Option<String>,
+    /// What to delete, once confirmed.
+    deleting: Option<Deletion>,
+    /// Something was downloaded since the latest scan.
+    stale: bool,
+    /// Files already there may have been replaced since.
+    replaced: bool,
+    /// When the latest scan of its own was due.
+    refreshed: Option<Instant>,
+    /// A page to open once the library is up to date.
+    opening: Option<(Ark, u32)>,
+    /// The page read was opened from the downloads, to go back there.
+    from_downloads: bool,
     /// Where to export a collection, once chosen.
     export: Option<mpsc::Receiver<Option<LibraryRequest>>>,
 }
@@ -187,6 +208,11 @@ impl Default for LibraryView {
             // left.
             images: Thumbnails::new(READING_PIXELS, 6),
             deleting: None,
+            stale: false,
+            replaced: false,
+            refreshed: None,
+            opening: None,
+            from_downloads: false,
             export: None,
         }
     }
@@ -204,6 +230,8 @@ enum Todo {
     Search(PageQuery),
     Collection(Option<String>, u32),
     Export(String, CorpusFormat),
+    /// Make it the target of a download.
+    Target(Ark),
 }
 
 /// Shows the library or the downloads.
@@ -222,19 +250,60 @@ pub fn save_note(app: &mut GuiApp) {
     }
 }
 
-/// Forgets the images: the files may have changed.
-pub fn forget_images(app: &mut GuiApp) {
-    app.gui.library.thumbnails.clear();
-    app.gui.library.images.clear();
+/// To call when an item was downloaded.
+pub fn downloaded(app: &mut GuiApp) {
+    app.gui.library.stale = true;
+}
+
+/// To call once a scan is over: some files may have changed.
+pub fn scanned(app: &mut GuiApp) {
+    let updated = |r: &gallica_core::ScanReport| r.updated > 0;
+    let updated = app.core.state.library.scan.done().is_some_and(updated);
+    let view = &mut app.gui.library;
+    let replaced = std::mem::take(&mut view.replaced);
+    for images in [&mut view.thumbnails, &mut view.images] {
+        if updated && replaced {
+            images.clear();
+        } else {
+            // Those shown stay: a run goes on beside.
+            images.forget_missing();
+        }
+    }
+}
+
+/// Scans the library now and then, if there is one: while it is shown, and
+/// when something was downloaded. To call at every frame.
+pub fn refresh(app: &mut GuiApp) {
+    let view = &mut app.gui.library;
+    if !(view.open || view.stale)
+        || view.refreshed.is_some_and(|at| at.elapsed() < REFRESH)
+        || app.core.state.library.scan.is_running()
+    {
+        return;
+    }
+    view.refreshed = Some(Instant::now());
+    let root = &app.core.state.settings.output_dir;
+    if root.join(LIBRARY_FILE).is_file() {
+        view.stale = false;
+        app.dispatch(Action::RefreshLibrary);
+    }
+}
+
+/// Opens a page just downloaded. The folder is scanned first, for the
+/// library to have it.
+pub fn open_page(app: &mut GuiApp, ark: Ark, view: u32) {
+    app.gui.library.open = true;
+    enter(app);
+    app.gui.library.opening = Some((ark, view));
+    app.dispatch(Action::RefreshLibrary);
 }
 
 /// To call when a run is over: what it downloaded enters the library, if
 /// there is one.
 pub fn after_run(app: &mut GuiApp) {
-    let output = app.core.state.settings.output_dir.clone();
-    if output.join(LIBRARY_FILE).is_file() {
-        app.dispatch(Action::ScanLibrary);
-    }
+    app.gui.library.stale = true;
+    app.gui.library.replaced = true;
+    app.gui.library.refreshed = None;
 }
 
 /// Draws the library.
@@ -262,7 +331,16 @@ pub fn library(app: &mut GuiApp, ui: &mut Ui) {
     let mut todo = vec![];
     top_bar(app, ui, &mut todo);
     status_bar(app, ui);
-    if app.gui.library.page.is_some() {
+    if app.gui.library.opening.is_some() {
+        if app.core.state.library.scan.is_running() {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.centered_and_justified(|ui| ui.spinner());
+            });
+        } else if let Some((ark, view)) = app.gui.library.opening.take() {
+            app.gui.library.from_downloads = true;
+            todo.push(Todo::Read(ark, view));
+        }
+    } else if app.gui.library.page.is_some() {
         page_view(app, ui, &mut todo);
     } else if !app.gui.library.root.join(LIBRARY_FILE).is_file() {
         egui::CentralPanel::default().show(ui, |ui| no_library(app, ui, &mut todo));
@@ -297,6 +375,7 @@ fn enter(app: &mut GuiApp) {
     app.gui.library = LibraryView {
         open: true,
         root: root.clone(),
+        refreshed: Some(Instant::now()),
         ..LibraryView::default()
     };
     if root.join(LIBRARY_FILE).is_file() {
@@ -307,11 +386,16 @@ fn enter(app: &mut GuiApp) {
 fn apply(app: &mut GuiApp, todo: Todo) {
     match todo {
         Todo::Ask(request) => app.dispatch(Action::Library(request)),
-        Todo::Scan => app.dispatch(Action::ScanLibrary),
+        Todo::Scan => {
+            app.gui.library.replaced = true;
+            app.dispatch(Action::ScanLibrary);
+        }
         Todo::Tab(tab) => {
             save_note(app);
             let view = &mut app.gui.library;
             view.page = None;
+            view.opening = None;
+            view.from_downloads = false;
             if view.tab != tab {
                 view.tab = tab;
                 view.ticked.clear();
@@ -347,6 +431,9 @@ fn apply(app: &mut GuiApp, todo: Todo) {
             save_note(app);
             let library = &mut app.gui.library;
             library.page = None;
+            if std::mem::take(&mut library.from_downloads) {
+                library.open = false;
+            }
             // Which document was read may have been found by a search.
             if library.tab == Tab::Documents
                 && let Some(ark) = library.document.clone()
@@ -366,6 +453,13 @@ fn apply(app: &mut GuiApp, todo: Todo) {
             refresh_results(app);
         }
         Todo::Export(collection, format) => pick_export(app, collection, format),
+        Todo::Target(ark) => {
+            show(app, false);
+            let address = ark.gallica_url().to_string();
+            app.gui.buffers.target = address.clone();
+            app.dispatch(Action::SetInput(address));
+            app.dispatch(Action::Resolve);
+        }
     }
 }
 

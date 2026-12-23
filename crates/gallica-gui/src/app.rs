@@ -3,12 +3,12 @@
 use std::sync::mpsc;
 
 use gallica_core::engine::EventReceiver;
-use gallica_core::{Action, App, Confirm, Engine, Event, LogBuffer, LogLevel, lang};
+use gallica_core::{Action, App, Confirm, Engine, Event, ItemOutcome, LogBuffer, LogLevel, lang};
 use rust_i18n::t;
 
 use crate::library;
-use crate::panels;
 use crate::state::GuiState;
+use crate::{panels, queue};
 
 /// The application.
 pub struct GuiApp {
@@ -113,6 +113,16 @@ impl GuiApp {
             if matches!(event, Event::JobLoaded { result: Ok(_), .. }) {
                 resync = true;
             }
+            if matches!(event, Event::JobLoaded { .. } | Event::Planned { .. }) {
+                self.gui.selection.clear();
+            }
+            if let Event::ItemFinished {
+                result: Ok(ItemOutcome::Done),
+                ..
+            } = event
+            {
+                library::downloaded(self);
+            }
             let run_over = matches!(event, Event::RunFinished { .. });
             let scanned = matches!(event, Event::LibraryScanned { .. });
             for cmd in self.core.apply(event) {
@@ -121,18 +131,11 @@ impl GuiApp {
             if run_over {
                 library::after_run(self);
             }
-            if scanned
-                && self
-                    .core
-                    .state
-                    .library
-                    .scan
-                    .done()
-                    .is_some_and(|r| r.updated > 0)
-            {
-                library::forget_images(self);
+            if scanned {
+                library::scanned(self);
             }
         }
+        library::refresh(self);
         if resync {
             self.gui.buffers.sync_from(&self.core.state);
         }
@@ -207,7 +210,7 @@ impl GuiApp {
             panels::target_panel(self, ui);
             panels::side_panel(self, ui);
             panels::bottom_panel(self, ui);
-            panels::queue_panel(self, ui);
+            queue::queue_panel(self, ui);
         }
         panels::dialogs(self, &ctx);
         panels::search_window(self, &ctx);

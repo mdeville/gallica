@@ -499,11 +499,28 @@ impl LibraryState {
                 return vec![];
             }
         }
-        if asked.request.changes_the_library() {
+        let request = asked.request.clone();
+        if request.changes_the_library() {
+            if let LibraryRequest::DeleteDocument(ark) = &request {
+                self.forget(ark);
+            }
             self.to_refresh()
         } else {
             vec![]
         }
+    }
+
+    /// Forgets what was asked about a document that is no longer there.
+    fn forget(&mut self, ark: &Ark) {
+        self.asked.retain(|_, asked| match &asked.request {
+            LibraryRequest::DocumentPages(of) | LibraryRequest::Page(of, _) => of != ark,
+            // It was the last one of its title.
+            LibraryRequest::Documents(_) => match &asked.answer {
+                Some(LibraryAnswer::Documents(d)) => d.iter().any(|d| d.ark != ark.name()),
+                _ => true,
+            },
+            _ => true,
+        });
     }
 
     /// What was asked, to be asked again once the library has changed.
