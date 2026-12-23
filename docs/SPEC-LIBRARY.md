@@ -1,6 +1,7 @@
 # gallica — research library specification
 
-Status: proposal, 2026-12-23. Nothing here is implemented. It extends
+Status: proposal, 2026-12-23. Nothing here is implemented. The crates named
+are those of [blessed.rs](https://blessed.rs) where it has one. It extends
 [SPEC.md](SPEC.md), which stays the reference for downloading.
 
 ## 1. Goal
@@ -63,7 +64,8 @@ built on top of it, later.
 
 ## 4. The library index
 
-One SQLite file, `library.sqlite`, at the root of the output directory.
+One database file, `library.sqlite`, at the root of the output directory.
+The store is chosen in 4.1.
 
 - **Built from the existing layout.** A scan reads the folders of SPEC.md
   4.7 (`metadata.json`, `done.json`, the image files) and records documents
@@ -87,9 +89,9 @@ One SQLite file, `library.sqlite`, at the root of the output directory.
 | Table | Holds |
 |---|---|
 | `documents` | ARK, title, date, periodical, path |
-| `pages` | document, view, image path, variant, pixel size, content hash |
+| `pages` | document, view, image path, variant, pixel size, content hash (`blake3`) |
 | `analyses` | page, stage, model, prompt version, the record as JSON, cost |
-| `texts` | page, full-text index (SQLite FTS5) of transcription and description |
+| `texts` | page, full-text index of transcription and description |
 | `vectors` | page, model, the embedding |
 | `annotations` | page, corrected fields, tags, notes |
 | `stories` | title, author, the ordered pages |
@@ -98,6 +100,42 @@ One SQLite file, `library.sqlite`, at the root of the output directory.
   dimensions, the vectors are some 400 MB as 32-bit floats, a quarter of that
   as 8-bit integers. Comparing a query with all of them takes tens of
   milliseconds. An index structure is not needed at this scale.
+
+- **The scan** walks the folders with `walkdir`. The hash of each image is
+  what ties an analysis to the exact file: a page downloaded again in
+  another size is another image. Watching the folder while the application
+  is open (`notify`) can come later. A scan on demand is enough to start.
+
+### 4.1 The store
+
+Proposed: [Turso](https://github.com/tursodatabase/turso), the SQLite
+compatible database written in Rust (`turso` on crates.io).
+
+| For | Against |
+|---|---|
+| Pure Rust: no C code in the Windows cross build and the zig build | Before 1.0 |
+| Async, as the engine is | Its full-text search is experimental, built on tantivy, with its own syntax and not FTS5 |
+| Vector functions in SQL (`vector32`, `vector_distance_cos`): the exact search of this spec is one query | Approximate vector indexes are only on its roadmap. Not needed at this scale |
+| The file has the SQLite format | Whether a file with its full-text index still opens in SQLite is not known |
+
+The store sits behind one module of the core, which is the only code that
+knows which database it is. Three checks come before anything is built on
+it:
+
+1. It builds in the three release paths: the MinGW cross build, zig with
+   glibc 2.28, and macOS.
+2. Its full-text search is good enough on French: accents, elisions
+   ("l'enfant"), plurals.
+3. A library file can be read with the ordinary SQLite tools.
+
+Fallback, if one fails: `rusqlite` with the bundled SQLite and FTS5, the
+vectors stored as blobs and compared in the core (`bytemuck` to read them
+as floats, `rayon` to compare in parallel). Nothing else in this spec
+changes. A failure of the second check alone can also be answered by
+keeping Turso and indexing the text with tantivy directly.
+
+Because the store is young, the export of this section is not optional: it
+is written from the first version that stores an analysis.
 
 ## 5. Page analysis
 
@@ -196,8 +234,8 @@ corpus has cost.
 - **A result** shows the page image, the story title, the summary, the
   matching passage, and why it matched.
 - **A corpus is the product.** The researcher keeps results in a named
-  collection, tags and corrects them, and exports the collection as CSV or
-  JSON: one row per page with the ARK, the Gallica URL of the page, the date,
+  collection, tags and corrects them, and exports the collection as CSV
+  (`csv`) or JSON: one row per page with the ARK, the Gallica URL of the page, the date,
   the record and the annotations. A saved search can be run again after more
   pages are analysed.
 
@@ -212,7 +250,7 @@ corpus has cost.
 | `gallica library analyse <selection>` | runs it (`--sample`, `--budget`, `--stage`) |
 | `gallica library search <query>` | results as text or `--json` |
 | `gallica library show <ark> <view>` | the record of a page |
-| `gallica library export` / `import` | the backup of section 4 |
+| `gallica library export` / `import` | the backup of section 4, as JSON lines, compressed (`flate2`) |
 
 Exit codes as in SPEC.md, with 3 also for a provider that refuses the key.
 
@@ -236,11 +274,19 @@ The terminal UI gets the library and search lists, not the reader.
 
 ### 8.4 Toolkit
 
-Open. The reader is where egui is weakest (text, large images, long grids)
-and where GPUI would help, but egui is what the release pipeline is built
-around (OpenGL, the MinGW cross build for Windows, glibc 2.28). It is
-decided by a spike: the Page view alone, in both, judged on the zoom of a
-large image, text selection in the record, and whether the Windows and
+Open. The reader is where egui is weakest (text, large images, long grids),
+but egui is what the release pipeline is built around (OpenGL, the MinGW
+cross build for Windows, glibc 2.28). The candidates, all listed on
+blessed.rs:
+
+| Toolkit | Why consider it |
+|---|---|
+| `egui` | what exists: no migration, known to build everywhere we ship |
+| `gpui` | the text and layout quality of Zed, redraws only on change |
+| `slint` | declarative, good text, a software renderer for weak machines |
+
+It is decided by a spike: the Page view alone, in each, judged on the zoom
+of a large image, text selection in the record, and whether the Windows and
 Linux release builds still work. The core does not depend on the outcome.
 
 ## 9. First step: an experiment
@@ -260,7 +306,8 @@ costs. Sections 5 and 6 are revised with the results.
 ## 10. Implementation order
 
 1. The experiment of section 9.
-2. The index and `library scan`, without any AI.
+2. The three checks of 4.1, then the index and `library scan`, without any
+   AI.
 3. Analysis behind its trait, the Mistral crate, `library plan` and
    `analyse`.
 4. Search: full text, vectors, filters, `library search`, the MCP tools.
@@ -292,8 +339,9 @@ model changes.
 3. **The page as unit.** A page with a strip and an unrelated text gives a
    mixed record. If the experiment shows it hurts, the record becomes a list
    of items per page.
-4. **SQLite in the builds.** A bundled SQLite is C code in the Windows cross
-   build and the zig build. Expected to work, to be checked first.
+4. **The store.** Turso or the fallback: the checks of 4.1 decide. If the
+   fallback is taken, the bundled SQLite is C code in the Windows cross
+   build and the zig build, which is expected to work and to be checked.
 5. **Languages.** The material is French. Should the records be written in
    French, so that keyword search matches the researcher's words, or in
    English? Proposal: French, with the closed lists language-neutral.
