@@ -1694,7 +1694,7 @@ dependencies = [
 
 [[package]]
 name = "gallica"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "bytes",
  "fastrand",
@@ -1719,7 +1719,7 @@ dependencies = [
 
 [[package]]
 name = "gallica-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "blake3",
  "config",
@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "gallica-gui"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "clap",
  "eframe",
@@ -1771,7 +1771,7 @@ dependencies = [
 
 [[package]]
 name = "gallica-mcp"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "axum",
  "gallica-core",
@@ -1784,7 +1784,7 @@ dependencies = [
 
 [[package]]
 name = "gallica-tui"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "clap",
  "crossterm",
