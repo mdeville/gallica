@@ -6,7 +6,9 @@ application design. `docs/SPEC-LIBRARY.md` specifies a research library: the
 index, keyword search, annotations and collections are implemented
 (`gallica_core::library`, `gallica library`, `gallica-gui/src/library`), the AI
 analysis is not. The spec's code blocks are sketches: where they differ from
-the code, the code is right.
+the code, the code is right. `crates/gallica-gui/DESIGN.md` says how the GUI
+looks and which component to use: read it before changing the GUI, and update
+it with the components.
 
 ## Commands
 
