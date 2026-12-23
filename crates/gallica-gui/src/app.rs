@@ -6,6 +6,7 @@ use gallica_core::engine::EventReceiver;
 use gallica_core::{Action, App, Confirm, Engine, Event, LogBuffer, LogLevel, lang};
 use rust_i18n::t;
 
+use crate::library;
 use crate::panels;
 use crate::state::GuiState;
 
@@ -47,7 +48,26 @@ impl GuiApp {
                 ctx.request_repaint();
             }
         });
-        let mut app = GuiApp {
+        let mut app = GuiApp::with_events(core, engine, events, handle, log);
+        app.gui.buffers.sync_from(&app.core.state);
+        app.load_font(&cc.egui_ctx, lang::current());
+        if let Some(t) = target {
+            app.dispatch(Action::SetInput(t));
+            app.dispatch(Action::Resolve);
+            app.gui.buffers.target = app.core.state.target.input.clone();
+        }
+        app
+    }
+
+    /// The application, given the events of its engine.
+    pub fn with_events(
+        core: App,
+        engine: Engine,
+        events: mpsc::Receiver<Event>,
+        handle: tokio::runtime::Handle,
+        log: LogBuffer,
+    ) -> GuiApp {
+        GuiApp {
             core,
             engine,
             gui: GuiState {
@@ -57,15 +77,7 @@ impl GuiApp {
             log,
             events,
             handle,
-        };
-        app.gui.buffers.sync_from(&app.core.state);
-        app.load_font(&cc.egui_ctx, lang::current());
-        if let Some(t) = target {
-            app.dispatch(Action::SetInput(t));
-            app.dispatch(Action::Resolve);
-            app.gui.buffers.target = app.core.state.target.input.clone();
         }
-        app
     }
 
     /// Changes the language of the application; `None` is the one of the
@@ -94,14 +106,31 @@ impl GuiApp {
         }
     }
 
-    fn pump_events(&mut self) {
+    /// Takes in what the engine reported since the last frame.
+    pub fn pump_events(&mut self) {
         let mut resync = false;
         while let Ok(event) = self.events.try_recv() {
             if matches!(event, Event::JobLoaded { result: Ok(_), .. }) {
                 resync = true;
             }
+            let run_over = matches!(event, Event::RunFinished { .. });
+            let scanned = matches!(event, Event::LibraryScanned { .. });
             for cmd in self.core.apply(event) {
                 self.engine.execute(cmd);
+            }
+            if run_over {
+                library::after_run(self);
+            }
+            if scanned
+                && self
+                    .core
+                    .state
+                    .library
+                    .scan
+                    .done()
+                    .is_some_and(|r| r.updated > 0)
+            {
+                library::forget_images(self);
             }
         }
         if resync {
@@ -168,6 +197,22 @@ impl GuiApp {
         self.gui.mcp = None;
     }
 
+    /// Draws the panels and the windows.
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        panels::menu_bar(self, ui);
+        if self.gui.library.open {
+            library::library(self, ui);
+        } else {
+            panels::target_panel(self, ui);
+            panels::side_panel(self, ui);
+            panels::bottom_panel(self, ui);
+            panels::queue_panel(self, ui);
+        }
+        panels::dialogs(self, &ctx);
+        panels::search_window(self, &ctx);
+    }
+
     /// Asks before quitting if a run is active, else quits.
     pub fn request_quit(&mut self) {
         if self.core.state.run.phase.is_active() {
@@ -204,19 +249,15 @@ impl eframe::App for GuiApp {
 
     /// The runtime stops right after: the settings must be on disk by then.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // One may be edited as the window closes.
+        library::save_note(self);
         let handle = self.handle.clone();
         handle.block_on(self.engine.finish_saves());
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        panels::menu_bar(self, ui);
-        panels::target_panel(self, ui);
-        panels::side_panel(self, ui);
-        panels::bottom_panel(self, ui);
-        panels::queue_panel(self, ui);
-        panels::dialogs(self, &ctx);
-        panels::search_window(self, &ctx);
+        self.draw(ui);
 
         if self.core.state.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

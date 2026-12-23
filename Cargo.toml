@@ -33,6 +33,7 @@
 		] }
 		egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 		egui_extras = "0.38"
+		egui_kittest = "0.38"
 		fastrand = "2"
 		flate2 = "1"
 		fontdb = "0.24"

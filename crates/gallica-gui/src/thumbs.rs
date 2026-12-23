@@ -13,10 +13,6 @@ use tokio::sync::Semaphore;
 
 /// Size of a preview on screen, in points.
 pub const SIZE: egui::Vec2 = egui::vec2(90.0, 130.0);
-/// Pixels decoded: twice the points, for high density screens.
-const PIXELS: (u32, u32) = (180, 260);
-/// Previews kept.
-const CAPACITY: NonZeroUsize = NonZeroUsize::new(200).unwrap();
 /// Images decoded at once.
 const CONCURRENT: usize = 2;
 
@@ -40,6 +36,8 @@ struct Decoded {
 /// The previews, by path.
 pub struct Thumbnails {
     cache: LruCache<PathBuf, Thumbnail>,
+    /// Most pixels of a copy.
+    pixels: (u32, u32),
     /// Changes when the files may have: what was being decoded is stale.
     generation: u64,
     tx: mpsc::Sender<Decoded>,
@@ -48,19 +46,26 @@ pub struct Thumbnails {
 }
 
 impl Default for Thumbnails {
+    /// Small copies, of twice the points for high density screens.
     fn default() -> Self {
+        Thumbnails::new((180, 260), 200)
+    }
+}
+
+impl Thumbnails {
+    /// Copies that fit in `pixels`, of which the last `capacity` are kept.
+    pub fn new(pixels: (u32, u32), capacity: usize) -> Thumbnails {
         let (tx, rx) = mpsc::channel();
         Thumbnails {
-            cache: LruCache::new(CAPACITY),
+            cache: LruCache::new(NonZeroUsize::new(capacity).unwrap_or(NonZeroUsize::MIN)),
+            pixels,
             generation: 0,
             tx,
             rx,
             slots: Arc::new(Semaphore::new(CONCURRENT)),
         }
     }
-}
 
-impl Thumbnails {
     /// Forgets everything. To call when a run may replace the files.
     pub fn clear(&mut self) {
         self.cache.clear();
@@ -100,13 +105,13 @@ impl Thumbnails {
         }
         self.cache.put(path.to_path_buf(), Thumbnail::Loading);
         let (tx, slots, ctx) = (self.tx.clone(), self.slots.clone(), ctx.clone());
-        let (generation, path) = (self.generation, path.to_path_buf());
+        let (generation, path, pixels) = (self.generation, path.to_path_buf(), self.pixels);
         handle.spawn(async move {
             let Ok(_slot) = slots.acquire().await else {
                 return;
             };
             let _ = tokio::task::spawn_blocking(move || {
-                let image = decode(&path);
+                let image = decode(&path, pixels);
                 let _ = tx.send(Decoded {
                     generation,
                     path,
@@ -120,17 +125,22 @@ impl Thumbnails {
     }
 }
 
-/// Reads an image and scales it down to fit in [`PIXELS`].
-fn decode(path: &Path) -> Option<ColorImage> {
+/// Reads an image and scales it down to fit in `pixels`.
+fn decode(path: &Path, pixels: (u32, u32)) -> Option<ColorImage> {
     let image = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
         .ok()?
         .decode()
         .inspect_err(|e| tracing::debug!(path = %path.display(), error = %e, "no preview"))
-        .ok()?
-        .thumbnail(PIXELS.0, PIXELS.1)
-        .into_rgb8();
+        .ok()?;
+    // `thumbnail` would also enlarge it.
+    let image = if image.width() > pixels.0 || image.height() > pixels.1 {
+        image.thumbnail(pixels.0, pixels.1)
+    } else {
+        image
+    }
+    .into_rgb8();
     let size = [image.width() as usize, image.height() as usize];
     Some(ColorImage::from_rgb(size, image.as_raw()))
 }
@@ -144,10 +154,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("f0001.jpg");
         image::RgbImage::new(1000, 1300).save(&path).unwrap();
-        assert_eq!(decode(&path).unwrap().resolution(), [180, 234]);
+        assert_eq!(decode(&path, (180, 260)).unwrap().resolution(), [180, 234]);
+        assert_eq!(
+            decode(&path, (4096, 4096)).unwrap().resolution(),
+            [1000, 1300]
+        );
         std::fs::write(&path, "not an image").unwrap();
-        assert!(decode(&path).is_none());
-        assert!(decode(&dir.path().join("none.jpg")).is_none());
+        assert!(decode(&path, (180, 260)).is_none());
+        assert!(decode(&dir.path().join("none.jpg"), (180, 260)).is_none());
     }
 
     #[test]

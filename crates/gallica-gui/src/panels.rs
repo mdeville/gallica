@@ -14,15 +14,22 @@ use rust_i18n::t;
 use crate::app::{GuiApp, warn};
 use crate::thumbs::{self, Thumbnail};
 
-const GREEN: Color32 = Color32::from_rgb(0x3c, 0xb0, 0x43);
-const YELLOW: Color32 = Color32::from_rgb(0xd9, 0xa4, 0x00);
-const RED: Color32 = Color32::from_rgb(0xd3, 0x3c, 0x3c);
+pub const GREEN: Color32 = Color32::from_rgb(0x3c, 0xb0, 0x43);
+pub const YELLOW: Color32 = Color32::from_rgb(0xd9, 0xa4, 0x00);
+pub const RED: Color32 = Color32::from_rgb(0xd3, 0x3c, 0x3c);
 const BLUE: Color32 = Color32::from_rgb(0x3a, 0x7b, 0xd5);
 
 /// File and Help menus.
 pub fn menu_bar(app: &mut GuiApp, ui: &mut Ui) {
     egui::Panel::top("menu").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
+            let open = app.gui.library.open;
+            for (library, label) in [(false, t!("Downloads")), (true, t!("Library"))] {
+                if ui.selectable_label(open == library, label).clicked() {
+                    crate::library::show(app, library);
+                }
+            }
+            ui.separator();
             ui.menu_button(t!("File"), |ui| {
                 if ui.button(t!("Search the catalogue…")).clicked() {
                     ui.close();

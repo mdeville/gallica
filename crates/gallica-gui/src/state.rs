@@ -6,6 +6,7 @@ use std::sync::mpsc;
 
 use gallica_core::{AppState, Confirm, SearchForm, VariantSpec, format};
 
+use crate::library::LibraryView;
 use crate::thumbs::Thumbnails;
 
 /// Width suggested for the `width:<px>` variant.
@@ -115,6 +116,8 @@ pub struct GuiState {
     pub job_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
     /// Previews of the images of the selected item.
     pub thumbnails: Thumbnails,
+    /// The library.
+    pub library: LibraryView,
 }
 
 #[cfg(test)]
