@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use rust_i18n::t;
 
-use crate::library::ScanProgress;
+use crate::library::LibraryRequest;
 use crate::log::{self, LogLevel};
 use crate::messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
 use crate::plan;
@@ -31,7 +31,7 @@ pub struct App {
     search_request: RequestId,
     /// The latest search in a text, likewise.
     text_request: RequestId,
-    /// The latest request to the library, likewise.
+    /// The latest request to the library, scans included, likewise.
     library_request: RequestId,
 }
 
@@ -237,25 +237,19 @@ impl App {
                 }]
             }
             Action::ScanLibrary => {
+                s.library.enter(&s.settings.output_dir);
                 if s.library.scan.is_running() {
                     self.log(LogLevel::Info, t!("The library is being scanned already"));
                     return vec![];
                 }
-                s.library.scan = Lookup::Running;
-                s.library.progress = ScanProgress::default();
-                vec![Command::ScanLibrary {
-                    root: s.settings.output_dir.clone(),
-                }]
-            }
-            Action::Library(what) => {
                 self.library_request += 1;
-                s.library.answer = Lookup::Running;
-                vec![Command::Library {
+                s.library.scanning(self.library_request);
+                vec![Command::ScanLibrary {
                     request: self.library_request,
                     root: s.settings.output_dir.clone(),
-                    what,
                 }]
             }
+            Action::Library(request) => self.ask_library(request),
             Action::Quit => {
                 s.quit = true;
                 let active = s.run.phase.is_active();
@@ -267,6 +261,31 @@ impl App {
                 cmds
             }
         }
+    }
+
+    /// Asks the library of the output directory.
+    fn ask_library(&mut self, what: LibraryRequest) -> Vec<Command> {
+        let root = self.state.settings.output_dir.clone();
+        self.library_request += 1;
+        self.state.library.enter(&root);
+        self.state.library.ask(self.library_request, what.clone());
+        vec![Command::Library {
+            request: self.library_request,
+            root,
+            what,
+        }]
+    }
+
+    /// Asks again what a change made out of date. Not once the output
+    /// directory is another one.
+    fn ask_library_again(&mut self, requests: Vec<LibraryRequest>) -> Vec<Command> {
+        if self.state.library.root != self.state.settings.output_dir {
+            return vec![];
+        }
+        requests
+            .into_iter()
+            .flat_map(|request| self.ask_library(request))
+            .collect()
     }
 
     /// Applies an engine event.
@@ -463,22 +482,25 @@ impl App {
             }
             Event::Searched { request, .. } if request != self.search_request => vec![],
             Event::TextSearched { request, .. } if request != self.text_request => vec![],
-            Event::LibraryAnswered { request, .. } if request != self.library_request => vec![],
-            Event::LibraryAnswered { result, .. } => {
-                self.state.library.answer = match result {
-                    Ok(answer) => Lookup::Done(answer),
-                    Err(e) => {
-                        self.log(LogLevel::Error, e.message.clone());
-                        Lookup::Failed(e)
-                    }
-                };
+            Event::LibraryAnswered { request, result } => {
+                if let Err(e) = &result {
+                    self.log(LogLevel::Error, e.message.clone());
+                }
+                let again = self.state.library.answer(request, result);
+                self.ask_library_again(again)
+            }
+            Event::LibraryScanning { request, .. } | Event::LibraryScanned { request, .. }
+                if !self.state.library.is_scan(request) =>
+            {
                 vec![]
             }
-            Event::LibraryScanning(progress) => {
+            Event::LibraryScanning { progress, .. } => {
                 self.state.library.progress = progress;
                 vec![]
             }
-            Event::LibraryScanned(Ok(report)) => {
+            Event::LibraryScanned {
+                result: Ok(report), ..
+            } => {
                 for problem in &report.problems {
                     self.log(LogLevel::Warn, problem.clone());
                 }
@@ -494,9 +516,10 @@ impl App {
                     ),
                 );
                 self.state.library.scan = Lookup::Done(report);
-                vec![]
+                let again = self.state.library.to_refresh();
+                self.ask_library_again(again)
             }
-            Event::LibraryScanned(Err(e)) => {
+            Event::LibraryScanned { result: Err(e), .. } => {
                 self.log(
                     LogLevel::Error,
                     t!("Could not scan the library: %{error}", error = e.message),

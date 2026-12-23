@@ -35,7 +35,8 @@ pub use app::App;
 pub use engine::Engine;
 pub use lang::Language;
 pub use library::{
-    LibraryAnswer, LibraryRequest, LibraryState, PageQuery, PageSelection, ScanProgress, ScanReport,
+    LibraryAnswer, LibraryRequest, LibraryState, PageQuery, PageSelection, ScanProgress,
+    ScanReport, Topic,
 };
 pub use log::{LogBuffer, LogEntry, LogLevel, Verbosity};
 pub use messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};

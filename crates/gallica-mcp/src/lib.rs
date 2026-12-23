@@ -1029,12 +1029,13 @@ impl Session {
         self.settle().await;
         // The call before may have downloaded to another directory.
         self.app.state.settings = self.defaults.clone();
+        let topic = request.topic();
         self.act(Action::Library(request));
         loop {
-            match &self.app.state.library.answer {
-                Lookup::Done(answer) => return Ok(answer.clone()),
-                Lookup::Failed(failure) => return Err(failure.message.clone()),
-                Lookup::Idle | Lookup::Running => self.next(context).await?,
+            match self.app.state.library.outcome(topic) {
+                Some(Ok(answer)) => return Ok(answer),
+                Some(Err(failure)) => return Err(failure.message),
+                None => self.next(context).await?,
             }
         }
     }

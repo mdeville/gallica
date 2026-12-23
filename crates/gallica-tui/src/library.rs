@@ -184,8 +184,9 @@ pub async fn run(cli: &Cli, printer: &Printer, args: &LibraryArgs) -> u8 {
             }
         },
     };
+    let topic = request.topic();
     let answer = lookup(cli, Action::Library(request), |state| {
-        answered(&state.library.answer)
+        state.library.outcome(topic)
     });
     match answer.await {
         Ok(answer) if args.json => print_json(&answer),
@@ -199,10 +200,10 @@ pub async fn run(cli: &Cli, printer: &Printer, args: &LibraryArgs) -> u8 {
 fn request(cli: &Cli, command: &LibraryCommand) -> Result<LibraryRequest, String> {
     let overwrite = cli.overrides.overwrite;
     let selection = |ark: &Ark, views: &str| {
-        Ok::<_, String>(PageSelection {
+        Ok::<_, String>(vec![PageSelection {
             ark: ark.clone(),
             views: parse_views(views)?,
-        })
+        }])
     };
     Ok(match command.clone() {
         LibraryCommand::Scan => unreachable!("not a request"),
@@ -336,6 +337,7 @@ fn print_json(answer: &LibraryAnswer) {
     match answer {
         LibraryAnswer::Titles(titles) => print_value(titles),
         LibraryAnswer::Documents(documents) => print_value(documents),
+        LibraryAnswer::DocumentPages(pages) => print_value(pages),
         LibraryAnswer::Pages(results) => print_value(results),
         LibraryAnswer::Page(card) => print_value(card),
         LibraryAnswer::Collections(collections) => print_value(collections),
@@ -354,6 +356,7 @@ fn print(command: &LibraryCommand, answer: &LibraryAnswer) {
     match answer {
         LibraryAnswer::Titles(titles) => print_titles(titles),
         LibraryAnswer::Documents(documents) => print_documents(documents),
+        LibraryAnswer::DocumentPages(_) => unreachable!("no command asks for it"),
         LibraryAnswer::Pages(results) => print_pages(results),
         LibraryAnswer::Page(card) => print_card(card),
         LibraryAnswer::Collections(collections) => print_collections(collections),

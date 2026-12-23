@@ -11,7 +11,7 @@ use super::files::{CorpusRow, Record};
 use super::query::{clean, match_expression};
 use super::{
     CollectionEntry, DocumentEntry, LIBRARY_FILE, LibraryError, MAX_PAGES, PageCard, PageHit,
-    PageQuery, PageResults, Result, TitleEntry, page_url,
+    PageQuery, PageResults, PageSelection, Result, TitleEntry, page_url,
 };
 use crate::job::now_unix;
 
@@ -427,6 +427,17 @@ impl Store {
         Ok(documents.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The pages of a document, in order.
+    pub(super) fn document_pages(&self, ark: &str) -> Result<Vec<PageHit>> {
+        let mut pages = self.db.prepare(
+            "SELECT d.ark, p.view, p.label, d.title, d.date, d.path, p.file, NULL
+             FROM pages p JOIN documents d ON d.id = p.document
+             WHERE d.ark = ?1 ORDER BY p.view",
+        )?;
+        let pages = pages.query_map([ark], hit)?;
+        Ok(pages.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub(super) fn search(&self, query: &PageQuery) -> Result<PageResults> {
         let mut conditions: Vec<&str> = vec![];
         let mut params: Vec<Value> = vec![];
@@ -507,20 +518,7 @@ impl Store {
             "SELECT d.ark, p.view, p.label, d.title, d.date, d.path, p.file, {excerpt}
              FROM {from} WHERE {conditions} ORDER BY {order} LIMIT ? OFFSET ?"
         ))?;
-        let hits = hits.query_map(rusqlite::params_from_iter(&params), |r| {
-            let ark: String = r.get(0)?;
-            let view = r.get(1)?;
-            Ok(PageHit {
-                url: page_url(&ark, view),
-                ark,
-                view,
-                label: r.get(2)?,
-                title: r.get(3)?,
-                date: r.get(4)?,
-                path: joined(r.get(5)?, r.get(6)?),
-                excerpt: r.get::<_, Option<String>>(7)?.map(|e| clean(&e)),
-            })
-        })?;
+        let hits = hits.query_map(rusqlite::params_from_iter(&params), hit)?;
         Ok(PageResults {
             total,
             start,
@@ -586,8 +584,7 @@ impl Store {
     /// Adds or removes tags, and says how many changed.
     pub(super) fn tag(
         &mut self,
-        ark: &str,
-        views: &[u32],
+        pages: &[PageSelection],
         tags: &[String],
         remove: bool,
     ) -> Result<u64> {
@@ -595,13 +592,13 @@ impl Store {
         let sql = if remove {
             "DELETE FROM tags WHERE ark = ?1 AND view = ?2 AND key = ?3"
         } else {
-            for view in views {
-                must_exist(&tx, ark, *view)?;
+            for (ark, view) in each(pages) {
+                must_exist(&tx, ark, view)?;
             }
             ADD_TAG
         };
         let mut changed = 0;
-        for view in views {
+        for (ark, view) in each(pages) {
             for tag in tags {
                 let mut statement = tx.prepare_cached(sql)?;
                 changed += if remove {
@@ -665,8 +662,7 @@ impl Store {
     pub(super) fn collect(
         &mut self,
         name: &str,
-        ark: &str,
-        views: &[u32],
+        pages: &[PageSelection],
         remove: bool,
     ) -> Result<u64> {
         let id = match remove {
@@ -675,7 +671,7 @@ impl Store {
         };
         let tx = self.write()?;
         let mut changed = 0;
-        for view in views {
+        for (ark, view) in each(pages) {
             changed += if let Some(id) = id {
                 tx.execute(
                     "DELETE FROM collection_pages
@@ -683,8 +679,8 @@ impl Store {
                     (id, ark, view),
                 )?
             } else {
-                must_exist(&tx, ark, *view)?;
-                add_to_collection(&tx, name, ark, *view)?
+                must_exist(&tx, ark, view)?;
+                add_to_collection(&tx, name, ark, view)?
             } as u64;
         }
         tx.commit()?;
@@ -817,6 +813,29 @@ impl Store {
         tx.commit()?;
         Ok(changed)
     }
+}
+
+/// Reads the columns ark, view, label, title, date, folder, file and excerpt.
+fn hit(r: &Row) -> rusqlite::Result<PageHit> {
+    let ark: String = r.get(0)?;
+    let view = r.get(1)?;
+    Ok(PageHit {
+        url: page_url(&ark, view),
+        ark,
+        view,
+        label: r.get(2)?,
+        title: r.get(3)?,
+        date: r.get(4)?,
+        path: joined(r.get(5)?, r.get(6)?),
+        excerpt: r.get::<_, Option<String>>(7)?.map(|e| clean(&e)),
+    })
+}
+
+/// The ARK name and the view of each page selected.
+fn each(pages: &[PageSelection]) -> impl Iterator<Item = (&str, u32)> {
+    pages
+        .iter()
+        .flat_map(|p| p.views.iter().map(|view| (p.ark.name(), *view)))
 }
 
 /// Puts a page in a collection, created if needed.

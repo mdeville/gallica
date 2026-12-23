@@ -7,7 +7,7 @@ use gallica::Quotas;
 use gallica_core::{
     Action, App, DocumentKind, Engine, Event, ItemStatus, LibraryAnswer, LibraryRequest, LogBuffer,
     LogEntry, Lookup, PageQuery, PageSelection, Phase, SearchRequest, Settings, TargetStatus,
-    TextSearchRequest, VariantSpec,
+    TextSearchRequest, Topic, VariantSpec,
 };
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -692,7 +692,7 @@ async fn a_download_enters_the_library() {
         ..settings(&server, out.path())
     });
     h.act(Action::Library(LibraryRequest::Titles));
-    h.wait_until(|app| matches!(app.state.library.answer, Lookup::Failed(_)))
+    h.wait_until(|app| matches!(app.state.library.outcome(Topic::Titles), Some(Err(_))))
         .await;
 
     h.act(Action::SetInput("cb327110547".into()));
@@ -717,10 +717,10 @@ async fn a_download_enters_the_library() {
     assert_eq!(library.progress.done, report.documents);
 
     h.act(Action::Library(LibraryRequest::Tag {
-        pages: PageSelection {
+        pages: vec![PageSelection {
             ark: gallica::Ark::new("bpt6k961263c").unwrap(),
             views: vec![1, 2],
-        },
+        }],
         tags: vec!["vu".into()],
         remove: false,
     }));
@@ -728,12 +728,33 @@ async fn a_download_enters_the_library() {
         tag: Some("vu".into()),
         ..PageQuery::default()
     })));
-    // The answer to the first is out of date.
-    h.wait_until(|app| !app.state.library.answer.is_running())
-        .await;
-    match h.app.state.library.answer.done() {
-        Some(LibraryAnswer::Pages(results)) => assert_eq!(results.total, 2),
-        other => panic!("{other:?}"),
-    }
+    let found = |app: &App| match app.state.library.outcome(Topic::Search) {
+        Some(Ok(LibraryAnswer::Pages(results))) => Some(results.total),
+        _ => None,
+    };
+    h.wait_until(|app| found(app).is_some()).await;
+    assert_eq!(found(&h.app), Some(2));
+
+    // A change asks again what is shown, which stays there meanwhile.
+    h.act(Action::Library(LibraryRequest::Tag {
+        pages: vec![PageSelection {
+            ark: gallica::Ark::new("bpt6k961263c").unwrap(),
+            views: vec![1],
+        }],
+        tags: vec!["vu".into()],
+        remove: true,
+    }));
+    h.wait_until(|app| found(app) == Some(1)).await;
+    assert!(matches!(
+        h.app.state.library.outcome(Topic::Titles),
+        Some(Ok(LibraryAnswer::Titles(titles))) if titles.len() == 1
+    ));
+
+    // Another folder is another library.
+    let elsewhere = tempfile::tempdir().unwrap();
+    h.act(Action::SetOutputDir(elsewhere.path().to_path_buf()));
+    h.act(Action::Library(LibraryRequest::Collections));
+    assert!(h.app.state.library.get(Topic::Titles).is_none());
+    assert_eq!(h.app.state.library.scan, Lookup::Idle);
     assert_eq!(server.received_requests().await.unwrap().len(), asked);
 }

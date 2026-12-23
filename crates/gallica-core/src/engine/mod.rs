@@ -186,7 +186,7 @@ impl Engine {
                 let task = self.answer(answer);
                 replace(&mut self.text_search, task);
             }
-            Command::ScanLibrary { root } => {
+            Command::ScanLibrary { request, root } => {
                 let (tx, stop) = (self.tx.clone(), self.stop_scan.clone());
                 self.handle.spawn(async move {
                     let progress = tx.clone();
@@ -195,11 +195,15 @@ impl Engine {
                             &root,
                             || stop.is_cancelled(),
                             |p| {
-                                let _ = progress.send(Event::LibraryScanning(p));
+                                let _ = progress.send(Event::LibraryScanning {
+                                    request,
+                                    progress: p,
+                                });
                             },
                         )
                     });
-                    let _ = tx.send(Event::LibraryScanned(library_result(result).await));
+                    let result = library_result(result).await;
+                    let _ = tx.send(Event::LibraryScanned { request, result });
                 });
             }
             Command::Library {
@@ -246,10 +250,14 @@ impl Engine {
         self.run.as_ref().is_some_and(|h| !h.is_finished())
     }
 
-    /// Waits for the settings to be written. To call before the runtime
-    /// stops, which would drop a save not started yet.
+    /// Waits for the settings and the changes of the library to be written.
+    /// To call before the runtime stops, which would drop a save not started
+    /// yet.
     pub async fn finish_saves(&mut self) {
-        if let Some(save) = self.save.take() {
+        for save in [self.save.take(), self.library.take()]
+            .into_iter()
+            .flatten()
+        {
             let _ = save.await;
         }
     }

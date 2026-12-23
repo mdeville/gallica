@@ -175,9 +175,19 @@ pub enum Event {
         result: Result<TextMatches, Failure>,
     },
     /// The scan of the library goes on.
-    LibraryScanning(ScanProgress),
+    LibraryScanning {
+        /// The request answered, numbered with those to the library.
+        request: RequestId,
+        /// How far it is.
+        progress: ScanProgress,
+    },
     /// The scan of the library is over, or could not be made.
-    LibraryScanned(Result<ScanReport, Failure>),
+    LibraryScanned {
+        /// The request answered.
+        request: RequestId,
+        /// What was found.
+        result: Result<ScanReport, Failure>,
+    },
     /// The library answered, or not.
     LibraryAnswered {
         /// The request answered, numbered apart from the others.
@@ -258,6 +268,8 @@ pub enum Command {
     },
     /// Scan a library.
     ScanLibrary {
+        /// Comes back with the answer.
+        request: RequestId,
         /// Its folder.
         root: PathBuf,
     },

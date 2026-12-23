@@ -14,6 +14,7 @@ mod scan;
 mod store;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gallica::Ark;
@@ -23,6 +24,7 @@ use serde::Serialize;
 pub use query::parse_views;
 pub use scan::scan;
 
+use crate::messages::{Failure, RequestId};
 use crate::search::Lookup;
 use store::Store;
 
@@ -51,7 +53,7 @@ impl LibraryError {
     }
 }
 
-type Result<T> = std::result::Result<T, LibraryError>;
+type Result<T, E = LibraryError> = std::result::Result<T, E>;
 
 /// What can be asked of the library.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +62,8 @@ pub enum LibraryRequest {
     Titles,
     /// The documents of a periodical, or one document.
     Documents(Ark),
+    /// The pages of one document on disk, in order.
+    DocumentPages(Ark),
     /// Find pages.
     Search(PageQuery),
     /// All that is known of one page.
@@ -67,7 +71,7 @@ pub enum LibraryRequest {
     /// Add tags to pages, or remove them.
     Tag {
         /// Which pages.
-        pages: PageSelection,
+        pages: Vec<PageSelection>,
         /// The tags.
         tags: Vec<String>,
         /// Remove them instead.
@@ -89,7 +93,7 @@ pub enum LibraryRequest {
         /// Name of the collection.
         collection: String,
         /// Which pages.
-        pages: PageSelection,
+        pages: Vec<PageSelection>,
         /// Remove them instead.
         remove: bool,
     },
@@ -124,6 +128,8 @@ pub enum LibraryAnswer {
     Titles(Vec<TitleEntry>),
     /// To [`LibraryRequest::Documents`].
     Documents(Vec<DocumentEntry>),
+    /// To [`LibraryRequest::DocumentPages`].
+    DocumentPages(Vec<PageHit>),
     /// To [`LibraryRequest::Search`].
     Pages(PageResults),
     /// To [`LibraryRequest::Page`].
@@ -348,15 +354,175 @@ pub struct ScanReport {
     pub cancelled: bool,
 }
 
+/// What a request is about. The state holds the latest answer on each topic,
+/// so that a front end can show several at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Topic {
+    /// The periodicals and the single documents.
+    Titles,
+    /// The documents of one of them.
+    Documents,
+    /// The pages of a document.
+    DocumentPages,
+    /// The pages found by a search.
+    Search,
+    /// One page.
+    Page,
+    /// The collections.
+    Collections,
+    /// The latest change made, or file written.
+    Change,
+}
+
+impl LibraryRequest {
+    /// What the request is about.
+    pub fn topic(&self) -> Topic {
+        match self {
+            LibraryRequest::Titles => Topic::Titles,
+            LibraryRequest::Documents(_) => Topic::Documents,
+            LibraryRequest::DocumentPages(_) => Topic::DocumentPages,
+            LibraryRequest::Search(_) => Topic::Search,
+            LibraryRequest::Page(..) => Topic::Page,
+            LibraryRequest::Collections => Topic::Collections,
+            LibraryRequest::Tag { .. }
+            | LibraryRequest::Note { .. }
+            | LibraryRequest::Collect { .. }
+            | LibraryRequest::DeleteCollection(_)
+            | LibraryRequest::ExportCollection { .. }
+            | LibraryRequest::Backup { .. }
+            | LibraryRequest::Restore(_) => Topic::Change,
+        }
+    }
+
+    /// `true` when what was asked before may have another answer after this.
+    fn changes_the_library(&self) -> bool {
+        self.topic() == Topic::Change
+            && !matches!(
+                self,
+                LibraryRequest::ExportCollection { .. } | LibraryRequest::Backup { .. }
+            )
+    }
+}
+
+/// The latest request on a topic, and where it is.
+#[derive(Debug, Clone)]
+pub struct Asked {
+    /// Its number.
+    id: RequestId,
+    /// The request.
+    pub request: LibraryRequest,
+    /// The answer is on its way.
+    pub running: bool,
+    /// The answer. Asking the same again keeps the one before until then.
+    pub answer: Option<LibraryAnswer>,
+    /// Why there is none.
+    pub failure: Option<Failure>,
+}
+
 /// The library, as front ends show it.
 #[derive(Debug, Clone, Default)]
 pub struct LibraryState {
+    /// The folder all of this is about. Starts over with another one.
+    pub root: PathBuf,
     /// The latest scan.
     pub scan: Lookup<ScanReport>,
     /// How far it is.
     pub progress: ScanProgress,
-    /// The latest answer.
-    pub answer: Lookup<LibraryAnswer>,
+    /// Its number.
+    scan_id: RequestId,
+    asked: BTreeMap<Topic, Asked>,
+}
+
+impl LibraryState {
+    /// Forgets everything if the folder is not this one.
+    pub(crate) fn enter(&mut self, root: &Path) {
+        if self.root != root {
+            *self = LibraryState {
+                root: root.to_path_buf(),
+                ..LibraryState::default()
+            };
+        }
+    }
+
+    /// Notes that a scan starts.
+    pub(crate) fn scanning(&mut self, id: RequestId) {
+        self.scan = Lookup::Running;
+        self.progress = ScanProgress::default();
+        self.scan_id = id;
+    }
+
+    /// `true` for the number of the latest scan.
+    pub(crate) fn is_scan(&self, id: RequestId) -> bool {
+        self.scan_id == id
+    }
+
+    /// Notes a request.
+    pub(crate) fn ask(&mut self, id: RequestId, request: LibraryRequest) {
+        let topic = request.topic();
+        let answer = self
+            .asked
+            .remove(&topic)
+            .filter(|before| before.request == request && topic != Topic::Change)
+            .and_then(|before| before.answer);
+        let asked = Asked {
+            id,
+            request,
+            running: true,
+            answer,
+            failure: None,
+        };
+        self.asked.insert(topic, asked);
+    }
+
+    /// Takes in an answer, unless it is out of date. Returns the requests to
+    /// make again because of it.
+    pub(crate) fn answer(
+        &mut self,
+        id: RequestId,
+        result: Result<LibraryAnswer, Failure>,
+    ) -> Vec<LibraryRequest> {
+        let Some(asked) = self.asked.values_mut().find(|a| a.id == id) else {
+            return vec![];
+        };
+        asked.running = false;
+        match result {
+            Ok(answer) => asked.answer = Some(answer),
+            Err(failure) => {
+                asked.answer = None;
+                asked.failure = Some(failure);
+                return vec![];
+            }
+        }
+        if asked.request.changes_the_library() {
+            self.to_refresh()
+        } else {
+            vec![]
+        }
+    }
+
+    /// What was asked, to be asked again once the library has changed.
+    pub(crate) fn to_refresh(&self) -> Vec<LibraryRequest> {
+        self.asked
+            .iter()
+            .filter(|(topic, _)| **topic != Topic::Change)
+            .map(|(_, asked)| asked.request.clone())
+            .collect()
+    }
+
+    /// The latest request on a topic.
+    pub fn get(&self, topic: Topic) -> Option<&Asked> {
+        self.asked.get(&topic)
+    }
+
+    /// The latest answer on a topic, once it is there: for the front ends
+    /// that ask one thing and wait.
+    pub fn outcome(&self, topic: Topic) -> Option<Result<LibraryAnswer, Failure>> {
+        let asked = self.get(topic).filter(|asked| !asked.running)?;
+        match (&asked.answer, &asked.failure) {
+            (Some(answer), _) => Some(Ok(answer.clone())),
+            (None, failure) => failure.clone().map(Err),
+        }
+    }
 }
 
 /// Address of a page on Gallica, or of the document without a view.
@@ -384,6 +550,9 @@ pub fn run(root: &Path, request: LibraryRequest) -> Result<LibraryAnswer> {
             }
             LibraryAnswer::Documents(documents)
         }
+        LibraryRequest::DocumentPages(ark) => {
+            LibraryAnswer::DocumentPages(store.document_pages(ark.name())?)
+        }
         LibraryRequest::Search(query) => LibraryAnswer::Pages(store.search(&query)?),
         LibraryRequest::Page(ark, view) => {
             LibraryAnswer::Page(Box::new(store.page(ark.name(), view)?))
@@ -398,7 +567,7 @@ pub fn run(root: &Path, request: LibraryRequest) -> Result<LibraryAnswer> {
                 .map(|t| query::clean(t))
                 .filter(|t| !t.is_empty())
                 .collect();
-            LibraryAnswer::Count(store.tag(pages.ark.name(), &pages.views, &tags, remove)?)
+            LibraryAnswer::Count(store.tag(&pages, &tags, remove)?)
         }
         LibraryRequest::Note { ark, view, text } => {
             LibraryAnswer::Count(store.note(ark.name(), view, text.trim())?)
@@ -413,7 +582,7 @@ pub fn run(root: &Path, request: LibraryRequest) -> Result<LibraryAnswer> {
             if name.is_empty() {
                 return Err(LibraryError::new(t!("Give the collection a name")));
             }
-            LibraryAnswer::Count(store.collect(&name, pages.ark.name(), &pages.views, remove)?)
+            LibraryAnswer::Count(store.collect(&name, &pages, remove)?)
         }
         LibraryRequest::DeleteCollection(name) => {
             LibraryAnswer::Count(store.delete_collection(&query::clean(&name))?)

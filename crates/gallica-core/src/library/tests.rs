@@ -144,7 +144,7 @@ fn selection(views: &[u32]) -> PageSelection {
 
 fn tag(root: &TempDir, views: &[u32], tag: &str, remove: bool) -> u64 {
     let request = LibraryRequest::Tag {
-        pages: selection(views),
+        pages: vec![selection(views)],
         tags: vec![tag.into()],
         remove,
     };
@@ -154,7 +154,7 @@ fn tag(root: &TempDir, views: &[u32], tag: &str, remove: bool) -> u64 {
 fn collect(root: &TempDir, name: &str, views: &[u32]) -> u64 {
     let request = LibraryRequest::Collect {
         collection: name.into(),
-        pages: selection(views),
+        pages: vec![selection(views)],
         remove: false,
     };
     count(root, request)
@@ -455,7 +455,7 @@ fn tags_notes_and_collections_change() {
     assert_eq!(card(&root, 2).tags, ["Héroïne"]);
     // All or none.
     let wrong = LibraryRequest::Tag {
-        pages: selection(&[1, 99]),
+        pages: vec![selection(&[1, 99])],
         tags: vec!["x".into()],
         remove: false,
     };
@@ -472,7 +472,7 @@ fn tags_notes_and_collections_change() {
     assert_eq!(collect(&root, "RÉCITS", &[2, 3]), 1);
     let removal = LibraryRequest::Collect {
         collection: "récits".into(),
-        pages: selection(&[1]),
+        pages: vec![selection(&[1])],
         remove: true,
     };
     assert_eq!(count(&root, removal), 1);
@@ -533,7 +533,7 @@ fn a_backup_restores_another_library() {
     collect(&root, "Corpus", &[1]);
     let empty = LibraryRequest::Collect {
         collection: "Vide".into(),
-        pages: selection(&[]),
+        pages: vec![selection(&[])],
         remove: false,
     };
     ask(&root, empty);
@@ -602,4 +602,37 @@ fn refuses_what_is_not_there() {
     db.pragma_update(None, "user_version", 99).unwrap();
     let error = run(root.path(), LibraryRequest::Titles).unwrap_err();
     assert!(error.to_string().contains("newer"));
+}
+
+#[test]
+fn selects_pages_of_several_documents() {
+    let root = library();
+    let other = "bpt6k961287k";
+    document(root.path(), other, other, "1923-08-16", 3);
+    rescan(&root);
+    let both = |view| {
+        let second = PageSelection {
+            ark: ark(other),
+            views: vec![view],
+        };
+        LibraryRequest::Collect {
+            collection: "Corpus".into(),
+            pages: vec![selection(&[1, 2]), second],
+            remove: false,
+        }
+    };
+    // All or none.
+    assert!(run(root.path(), both(9)).is_err());
+    assert_eq!(
+        ask(&root, LibraryRequest::Collections),
+        LibraryAnswer::Collections(vec![])
+    );
+    assert_eq!(count(&root, both(3)), 3);
+    let LibraryAnswer::DocumentPages(pages) = ask(&root, LibraryRequest::DocumentPages(ark(other)))
+    else {
+        panic!()
+    };
+    let views: Vec<_> = pages.iter().map(|p| p.view).collect();
+    assert_eq!(views, [Some(1), Some(2), Some(3)]);
+    assert_eq!(pages[2].path, "bpt6k961287k/f0003.jpg");
 }
