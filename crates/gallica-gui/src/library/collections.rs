@@ -9,6 +9,10 @@ pub(super) fn collections_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo
     } = app;
     let state = &core.state.library;
     let view = &mut gui.library;
+    let gallery = Gallery {
+        thumbnails: &mut gui.thumbnails,
+        handle,
+    };
     let collections = all_collections(state);
     egui::Panel::left("collections")
         .resizable(true)
@@ -59,7 +63,7 @@ pub(super) fn collections_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo
             ui,
             view,
             state,
-            handle,
+            gallery,
             collections,
             Some(&name),
             todo,

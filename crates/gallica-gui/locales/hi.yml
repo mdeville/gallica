@@ -165,7 +165,6 @@ _version: 1
 "Open the folder": "फ़ोल्डर खोलें"
 "Read": "पढ़ें"
 "Skip, do not download (%{count})": "छोड़ें, डाउनलोड न करें (%{count})"
-"f%{view}: open in the library": "f%{view}: लाइब्रेरी में खोलें"
 "The wheel zooms, dragging moves the page, a double click shows it whole. On a trackpad, two fingers move it, and zoom with Ctrl or by pinching where the system allows it.": "व्हील से ज़ूम, खींचने से पृष्ठ खिसकता है, डबल क्लिक से पूरा दिखता है। ट्रैकपैड पर दो उँगलियाँ इसे खिसकाती हैं, और Ctrl के साथ या जहाँ सिस्टम अनुमति दे वहाँ पिंच से ज़ूम करती हैं।"
 "%{count} already downloaded": "%{count} पहले से डाउनलोड"
 "Already downloaded in this quality": "इस गुणवत्ता में पहले से डाउनलोड"

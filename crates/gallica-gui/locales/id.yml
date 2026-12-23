@@ -165,7 +165,6 @@ _version: 1
 "Open the folder": "Buka folder"
 "Read": "Baca"
 "Skip, do not download (%{count})": "Lewati, jangan unduh (%{count})"
-"f%{view}: open in the library": "f%{view}: buka di pustaka"
 "The wheel zooms, dragging moves the page, a double click shows it whole. On a trackpad, two fingers move it, and zoom with Ctrl or by pinching where the system allows it.": "Roda memperbesar, menyeret memindahkan halaman, klik ganda menampilkannya utuh. Pada trackpad, dua jari memindahkannya, dan memperbesar dengan Ctrl atau dengan mencubit jika sistem mengizinkan."
 "%{count} already downloaded": "%{count} sudah diunduh"
 "Already downloaded in this quality": "Sudah diunduh dalam kualitas ini"

@@ -21,6 +21,7 @@ use gallica_core::{
 use rust_i18n::t;
 
 use crate::app::GuiApp;
+use crate::gallery::{Gallery, Page, SMALL};
 use crate::list::{List, Selection};
 use crate::panels::{GREEN, RED, YELLOW};
 use crate::thumbs::{Thumbnail, Thumbnails};
@@ -40,12 +41,8 @@ use results::search_tab;
 
 /// Results shown at once.
 const PAGE_LIMIT: u32 = 60;
-/// Size of the image of a card, in points.
-const CARD_IMAGE: Vec2 = egui::vec2(130.0, 180.0);
-/// Size of the text under it and of other details, larger than the one of egui.
-const SMALL: f32 = 11.0;
-/// Height of the text under it.
-const CARD_TEXT: f32 = 78.0;
+/// Room for the details of a result, beside and under its image.
+const CARD_MORE: Vec2 = egui::vec2(50.0, 78.0);
 /// Pixels of the image in a page view, at most: enough for the largest
 /// images downloaded, and what every graphics card takes.
 const READING_PIXELS: (u32, u32) = (4096, 4096);
@@ -170,8 +167,6 @@ pub struct LibraryView {
     note: NoteEditor,
     new_tag: String,
     viewer: Viewer,
-    /// Small images of the pages.
-    thumbnails: Thumbnails,
     /// The page read and the ones beside it.
     images: Thumbnails,
     /// What to delete, once confirmed.
@@ -209,7 +204,6 @@ impl Default for LibraryView {
             note: NoteEditor::default(),
             new_tag: String::new(),
             viewer: Viewer::default(),
-            thumbnails: Thumbnails::new((260, 360), 300),
             // The page before, the one read and the one after, and those just
             // left.
             images: Thumbnails::new(READING_PIXELS, 6),
@@ -270,9 +264,8 @@ pub fn deleted(app: &mut GuiApp) {
 pub fn scanned(app: &mut GuiApp) {
     let updated = |r: &gallica_core::ScanReport| r.updated > 0;
     let updated = app.core.state.library.scan.done().is_some_and(updated);
-    let view = &mut app.gui.library;
-    let replaced = std::mem::take(&mut view.replaced);
-    for images in [&mut view.thumbnails, &mut view.images] {
+    let replaced = std::mem::take(&mut app.gui.library.replaced);
+    for images in [&mut app.gui.thumbnails, &mut app.gui.library.images] {
         if updated && replaced {
             images.clear();
         } else {
@@ -321,7 +314,6 @@ pub fn after_run(app: &mut GuiApp) {
 pub fn library(app: &mut GuiApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     enter(app);
-    app.gui.library.thumbnails.poll(&ctx);
     app.gui.library.images.poll(&ctx);
     let exported = app
         .gui

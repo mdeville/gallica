@@ -165,7 +165,6 @@ _version: 1
 "Open the folder": "打开文件夹"
 "Read": "阅读"
 "Skip, do not download (%{count})": "跳过，不下载 (%{count})"
-"f%{view}: open in the library": "f%{view}：在文献库中打开"
 "The wheel zooms, dragging moves the page, a double click shows it whole. On a trackpad, two fingers move it, and zoom with Ctrl or by pinching where the system allows it.": "滚轮缩放，拖动移动页面，双击显示整页。在触控板上，双指移动页面，按住 Ctrl 或在系统支持时双指捏合可缩放。"
 "%{count} already downloaded": "已下载 %{count} 项"
 "Already downloaded in this quality": "已按此质量下载"

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::results::cards;
+use super::results::{page_of, read};
 use super::*;
 use crate::menu;
 
@@ -52,7 +52,13 @@ pub(super) fn documents_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>)
             .default_size(320.0)
             .min_size(120.0)
             .show(ui, |ui| {
-                cards(ui, view, handle, pages, false, todo);
+                let gallery = Gallery {
+                    thumbnails: &mut gui.thumbnails,
+                    handle,
+                };
+                let page = |i: usize| page_of(&view.root, &pages[i]);
+                let clicked = gallery.show(ui, pages.len(), page);
+                todo.extend(clicked.and_then(|i| read(&pages[i])));
             });
     }
     egui::CentralPanel::default().show(ui, |ui| {

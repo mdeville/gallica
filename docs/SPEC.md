@@ -359,7 +359,9 @@ Full-resolution runs open a confirmation dialog with the time estimate.
   with the documents of the library). The items on disk already with the same
   settings are shown as skipped and do not count in the estimate: the engine
   looks them up when it plans, and again when the variant, the text, the
-  overwriting or the folder changes. The row clicked last shows its views as thumbnails when `done`; a click opens one in the library.
+  overwriting or the folder changes. The row clicked last
+  shows its views below, once on disk, in the grid of pages that the library
+  uses too (`gallery.rs`); a click opens one in the library.
 - `TopBottomPanel::bottom`: Progress with buttons, and a collapsible Log.
 - Menu: File (Search the catalogue, Open job, Start or Stop MCP server,
   Settings file location, Quit), Help (About, the BnF quotas page). While the

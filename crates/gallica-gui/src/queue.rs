@@ -7,57 +7,90 @@ use gallica_core::{Action, ItemId, ItemState, ItemStatus, Plan, PlanItem, layout
 use rust_i18n::t;
 
 use crate::app::GuiApp;
+use crate::gallery::{Gallery, Page};
 use crate::list::{List, Tick};
 use crate::panels::{BLUE, GREEN, RED, YELLOW};
-use crate::thumbs::{self, Thumbnail};
 use crate::{library, menu};
 
 /// The queue.
 pub fn queue_panel(app: &mut GuiApp, ui: &mut Ui) {
-    egui::CentralPanel::default().show(ui, |ui| {
-        let Some(plan) = app.core.state.plan.clone() else {
+    let Some(plan) = app.core.state.plan.clone() else {
+        egui::CentralPanel::default().show(ui, |ui| {
             ui.heading(t!("Queue"));
             ui.label(RichText::new(t!("The plan appears here once a target is resolved.")).weak());
-            return;
-        };
-        let left_out = plan
-            .items
-            .iter()
-            .filter(|item| app.core.state.is_left_out(item))
-            .count();
+        });
+        return;
+    };
+    item_panel(app, ui, &plan);
+    egui::CentralPanel::default().show(ui, |ui| {
+        let state = &app.core.state;
+        let left_out = plan.items.iter().filter(|item| state.is_left_out(item));
+        let left_out = left_out.count();
         ui.horizontal(|ui| {
             ui.heading(t!("Queue (%{count} items)", count = plan.items.len()));
             if left_out > 0 {
                 ui.label(RichText::new(t!("%{count} left out", count = left_out)).weak());
             }
-            let present = app.core.state.present_count();
+            let present = state.present_count();
             if present > 0 {
                 let present = t!("%{count} already downloaded", count = present);
                 ui.label(RichText::new(present).weak());
             }
         });
-        let table_height = ui.available_height() * 0.7;
         egui::ScrollArea::horizontal()
             .id_salt("queue")
-            .max_height(table_height)
             .show(ui, |ui| table(app, ui, &plan));
-        ui.separator();
-        if let Some(i) = app.gui.selection.current().copied()
-            && let (Some(item), Some(st)) = (plan.items.get(i), app.core.state.run.items.get(i))
-        {
-            let done = is_there(st.status);
-            ui.horizontal(|ui| {
-                ui.strong(item.ark.name());
-                ui.label(&item.label);
-                if let Some(e) = &st.error {
-                    ui.colored_label(RED, e);
-                }
-            });
-            if done {
-                thumbnails(app, ui, &plan, i);
-            }
-        }
     });
+}
+
+/// The item clicked last, with its pages once they are on disk. A click
+/// opens one in the library.
+fn item_panel(app: &mut GuiApp, ui: &mut Ui, plan: &Plan) {
+    let state = &app.core.state;
+    let Some(index) = app.gui.selection.current().copied() else {
+        return;
+    };
+    let (Some(item), Some(st)) = (plan.items.get(index), state.run.items.get(index)) else {
+        return;
+    };
+    let title = |ui: &mut Ui| {
+        ui.horizontal(|ui| {
+            ui.strong(item.ark.name());
+            ui.label(&item.label);
+            if let Some(e) = &st.error {
+                ui.colored_label(RED, e);
+            }
+        });
+    };
+    let dir = item_dir(app, plan, index).filter(|_| is_there(st.status));
+    let Some(dir) = dir else {
+        egui::Panel::bottom("item").show(ui, title);
+        return;
+    };
+    let total = st.total_views.or(item.views).unwrap_or(0);
+    let variant = state.settings.image_variant();
+    let gallery = Gallery {
+        thumbnails: &mut app.gui.thumbnails,
+        handle: &app.handle,
+    };
+    let page = |i: usize| {
+        let view = i as u32 + 1;
+        Page {
+            image: Some(dir.join(layout::view_file_name(&variant, view))),
+            label: format!("f{view}"),
+        }
+    };
+    let panel = egui::Panel::bottom("item pages")
+        .resizable(true)
+        .default_size(240.0)
+        .min_size(120.0);
+    let clicked = panel.show(ui, |ui| {
+        title(ui);
+        gallery.show(ui, total as usize, page)
+    });
+    if let Some(i) = clicked.inner {
+        library::open_page(app, item.ark.clone(), i as u32 + 1);
+    }
 }
 
 /// `true` when the images of an item are on disk.
@@ -211,52 +244,4 @@ fn item_dir(app: &GuiApp, plan: &Plan, index: ItemId) -> Option<std::path::PathB
         resolved,
         plan.items.get(index)?,
     ))
-}
-
-/// The images of an item. A click opens one in the library.
-fn thumbnails(app: &mut GuiApp, ui: &mut Ui, plan: &Plan, index: ItemId) {
-    let Some(dir) = item_dir(app, plan, index) else {
-        return;
-    };
-    let item = &plan.items[index];
-    let variant = app.core.state.settings.image_variant();
-    let total = app.core.state.run.items[index]
-        .total_views
-        .or(item.views)
-        .unwrap_or(0)
-        .min(40);
-    let ctx = ui.ctx().clone();
-    app.gui.thumbnails.poll(&ctx);
-    let mut open = None;
-    egui::ScrollArea::horizontal()
-        .id_salt("thumbs")
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for view in 1..=total {
-                    let path = dir.join(layout::view_file_name(&variant, view));
-                    match app.gui.thumbnails.get(&ctx, &app.handle, &path) {
-                        Thumbnail::Ready(texture) => {
-                            let image = egui::Image::new(&texture)
-                                .fit_to_exact_size(thumbs::SIZE)
-                                .alt_text(format!("f{view}"))
-                                .sense(egui::Sense::click());
-                            let image = ui
-                                .add(image)
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .on_hover_text(t!("f%{view}: open in the library", view = view));
-                            if image.clicked() {
-                                open = Some(view);
-                            }
-                        }
-                        Thumbnail::Loading => {
-                            ui.add_sized(thumbs::SIZE, egui::Spinner::new());
-                        }
-                        Thumbnail::Missing => {}
-                    }
-                }
-            });
-        });
-    if let Some(view) = open {
-        library::open_page(app, item.ark.clone(), view);
-    }
 }

@@ -11,8 +11,6 @@ use egui::{ColorImage, TextureHandle, TextureOptions};
 use lru::LruCache;
 use tokio::sync::Semaphore;
 
-/// Size of a preview on screen, in points.
-pub const SIZE: egui::Vec2 = egui::vec2(90.0, 130.0);
 /// Images decoded at once.
 const CONCURRENT: usize = 2;
 
@@ -48,7 +46,7 @@ pub struct Thumbnails {
 impl Default for Thumbnails {
     /// Small copies, of twice the points for high density screens.
     fn default() -> Self {
-        Thumbnails::new((180, 260), 200)
+        Thumbnails::new((260, 360), 300)
     }
 }
 

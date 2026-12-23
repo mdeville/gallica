@@ -115,7 +115,7 @@ pub struct GuiState {
     pub folder_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
     /// Result channel of a job file picker in progress.
     pub job_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
-    /// Previews of the images of the selected item.
+    /// Small images of the pages, for all the views.
     pub thumbnails: Thumbnails,
     /// The library.
     pub library: LibraryView,

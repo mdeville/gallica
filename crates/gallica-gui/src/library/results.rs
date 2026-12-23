@@ -1,5 +1,7 @@
 //! The search, and pages as small images: those found or of a collection.
 
+use std::path::Path;
+
 use super::*;
 
 pub(super) fn search_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
@@ -8,6 +10,10 @@ pub(super) fn search_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
     } = app;
     let state = &core.state.library;
     let view = &mut gui.library;
+    let gallery = Gallery {
+        thumbnails: &mut gui.thumbnails,
+        handle,
+    };
     let collections = all_collections(state);
     egui::Panel::top("library search").show(ui, |ui| {
         ui.add_space(4.0);
@@ -74,7 +80,7 @@ pub(super) fn search_tab(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
             );
             return;
         };
-        results(ui, view, state, handle, collections, None, todo, |start| {
+        results(ui, view, state, gallery, collections, None, todo, |start| {
             Todo::Search(PageQuery {
                 start,
                 ..query.clone()
@@ -100,7 +106,7 @@ pub(super) fn results(
     ui: &mut Ui,
     view: &mut LibraryView,
     state: &gallica_core::LibraryState,
-    handle: &tokio::runtime::Handle,
+    gallery: Gallery,
     collections: &[CollectionEntry],
     within: Option<&str>,
     todo: &mut Vec<Todo>,
@@ -188,7 +194,7 @@ pub(super) fn results(
         }
     });
     ui.separator();
-    cards(ui, view, handle, &found.hits, true, todo);
+    cards(ui, view, gallery, &found.hits, todo);
 }
 
 /// The pages ticked, by document.
@@ -249,106 +255,62 @@ pub(super) fn collection_field(
     chosen
 }
 
-/// Pages as small images, in rows. A click opens one.
-pub(super) fn cards(
-    ui: &mut Ui,
-    view: &mut LibraryView,
-    handle: &tokio::runtime::Handle,
-    hits: &[PageHit],
-    details: bool,
-    todo: &mut Vec<Todo>,
-) {
-    let ctx = ui.ctx().clone();
-    let text_height = if details { CARD_TEXT } else { 18.0 };
-    let size = CARD_IMAGE + egui::vec2(if details { 50.0 } else { 0.0 }, text_height);
-    let spacing = ui.spacing().item_spacing;
-    let columns = ((ui.available_width() + spacing.x) / (size.x + spacing.x)).floor() as usize;
-    let columns = columns.max(1);
-    // Only the rows in sight are drawn, hence decoded.
-    egui::ScrollArea::vertical().auto_shrink(false).show_rows(
-        ui,
-        size.y,
-        hits.len().div_ceil(columns),
-        |ui, rows| {
-            for row in rows {
-                ui.horizontal(|ui| {
-                    for hit in hits.iter().skip(row * columns).take(columns) {
-                        ui.allocate_ui_with_layout(
-                            size,
-                            egui::Layout::top_down(egui::Align::Center),
-                            |ui| {
-                                ui.set_min_size(size);
-                                ui.set_max_size(size);
-                                card(ui, &ctx, view, handle, hit, details, todo);
-                            },
-                        );
-                    }
-                });
-            }
-        },
-    );
-}
-
-pub(super) fn card(
-    ui: &mut Ui,
-    ctx: &egui::Context,
-    view: &mut LibraryView,
-    handle: &tokio::runtime::Handle,
-    hit: &PageHit,
-    details: bool,
-    todo: &mut Vec<Todo>,
-) {
+/// The page of a result, for the gallery.
+pub(super) fn page_of(root: &Path, hit: &PageHit) -> Page {
     let label = match (&hit.view, &hit.label) {
         (Some(v), Some(label)) => format!("f{v} · {}", t!("p. %{page}", page = label)),
         (Some(v), None) => format!("f{v}"),
         (None, _) => t!("somewhere in the issue").into_owned(),
     };
-    let image = match hit.view {
-        Some(_) => view.thumbnails.get(ctx, handle, &view.root.join(&hit.path)),
-        None => Thumbnail::Missing,
-    };
-    let button = match &image {
-        Thumbnail::Ready(texture) => ui.add_sized(
-            CARD_IMAGE,
-            egui::Button::image(egui::Image::new(texture).fit_to_exact_size(CARD_IMAGE))
-                .frame(false),
-        ),
-        Thumbnail::Loading => ui.add_sized(CARD_IMAGE, egui::Button::new("…")),
-        Thumbnail::Missing => ui.add_sized(CARD_IMAGE, egui::Button::new(t!("no image"))),
-    };
-    // For screen readers, and for the tests.
-    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    if button.clicked()
-        && let Ok(ark) = Ark::new(hit.ark.clone())
-    {
-        todo.push(Todo::Read(ark, hit.view.unwrap_or(1)));
+    Page {
+        image: hit.view.map(|_| root.join(&hit.path)),
+        label,
     }
-    if !details {
-        ui.label(RichText::new(label).size(SMALL));
-        return;
-    }
-    ui.horizontal(|ui| {
-        if let Some(v) = hit.view {
-            let key = (hit.ark.clone(), v);
-            let mut ticked = view.ticked.contains(&key);
-            if ui.checkbox(&mut ticked, "").changed() {
-                if ticked {
-                    view.ticked.insert(key);
-                } else {
-                    view.ticked.remove(&key);
+}
+
+/// To read the page of a result.
+pub(super) fn read(hit: &PageHit) -> Option<Todo> {
+    let ark = Ark::new(hit.ark.clone()).ok()?;
+    Some(Todo::Read(ark, hit.view.unwrap_or(1)))
+}
+
+/// Pages found, to tick, with what was found in them.
+fn cards(
+    ui: &mut Ui,
+    view: &mut LibraryView,
+    gallery: Gallery,
+    hits: &[PageHit],
+    todo: &mut Vec<Todo>,
+) {
+    let LibraryView { root, ticked, .. } = view;
+    let page = |i: usize| page_of(root, &hits[i]);
+    let clicked = gallery.show_with(ui, hits.len(), CARD_MORE, page, |ui, i, label| {
+        let hit = &hits[i];
+        ui.horizontal(|ui| {
+            if let Some(v) = hit.view {
+                let key = (hit.ark.clone(), v);
+                let mut on = ticked.contains(&key);
+                if ui.checkbox(&mut on, "").changed() {
+                    if on {
+                        ticked.insert(key);
+                    } else {
+                        ticked.remove(&key);
+                    }
                 }
             }
+            let date = hit.date.as_deref().unwrap_or("");
+            let text = RichText::new(format!("{date} {label}")).size(SMALL);
+            ui.add(egui::Label::new(text).truncate())
+                .on_hover_text(hit.title.as_deref().unwrap_or(""));
+        });
+        if let Some(excerpt) = &hit.excerpt {
+            let mut job = excerpt_job(ui, excerpt);
+            job.wrap.max_width = ui.available_width();
+            job.wrap.max_rows = 3;
+            ui.label(job).on_hover_text(excerpt);
         }
-        let date = hit.date.as_deref().unwrap_or("");
-        ui.add(egui::Label::new(RichText::new(format!("{date} {label}")).size(SMALL)).truncate())
-            .on_hover_text(hit.title.as_deref().unwrap_or(""));
     });
-    if let Some(excerpt) = &hit.excerpt {
-        let mut job = excerpt_job(ui, excerpt);
-        job.wrap.max_width = ui.available_width();
-        job.wrap.max_rows = 3;
-        ui.label(job).on_hover_text(excerpt);
-    }
+    todo.extend(clicked.and_then(|i| read(&hits[i])));
 }
 
 /// The excerpt with the words found, which are between brackets, standing

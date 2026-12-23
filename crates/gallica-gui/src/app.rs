@@ -215,6 +215,7 @@ impl GuiApp {
     /// Draws the panels and the windows.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        self.gui.thumbnails.poll(&ctx);
         panels::menu_bar(self, ui);
         if self.gui.library.open {
             library::library(self, ui);

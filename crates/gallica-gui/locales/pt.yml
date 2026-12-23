@@ -165,7 +165,6 @@ _version: 1
 "Open the folder": "Abrir a pasta"
 "Read": "Ler"
 "Skip, do not download (%{count})": "Pular, não baixar (%{count})"
-"f%{view}: open in the library": "f%{view}: abrir na biblioteca"
 "The wheel zooms, dragging moves the page, a double click shows it whole. On a trackpad, two fingers move it, and zoom with Ctrl or by pinching where the system allows it.": "A roda amplia, arrastar move a página, um clique duplo a mostra inteira. No touchpad, dois dedos a movem, e ampliam com Ctrl ou com pinça onde o sistema permite."
 "%{count} already downloaded": "%{count} já baixados"
 "Already downloaded in this quality": "Já baixado nesta qualidade"

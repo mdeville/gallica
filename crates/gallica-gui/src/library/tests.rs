@@ -347,9 +347,8 @@ fn the_queue_leaves_items_out_and_opens_the_library() {
     // The images of what is there open in the library, scanned for that.
     let first = at(&gui, ISSUE);
     gui.press(first, egui::PointerButton::Primary, egui::Modifiers::NONE);
-    gui.until("preview", |h| h.query_by_label("f2").is_some());
-    let preview = at(&gui, "f2");
-    gui.press(preview, egui::PointerButton::Primary, egui::Modifiers::NONE);
+    gui.until("preview", |h| h.query_all_by_label("f2").count() > 0);
+    gui.click("f2");
     gui.until_shown("Deux chevaliers");
     gui.click("⬅ Back");
     assert!(!gui.harness.state().gui.library.open);

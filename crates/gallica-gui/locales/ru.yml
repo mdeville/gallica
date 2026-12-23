@@ -165,7 +165,6 @@ _version: 1
 "Open the folder": "Открыть папку"
 "Read": "Читать"
 "Skip, do not download (%{count})": "Пропустить, не загружать (%{count})"
-"f%{view}: open in the library": "f%{view}: открыть в библиотеке"
 "The wheel zooms, dragging moves the page, a double click shows it whole. On a trackpad, two fingers move it, and zoom with Ctrl or by pinching where the system allows it.": "Колесо меняет масштаб, перетаскивание двигает страницу, двойной щелчок показывает её целиком. На тачпаде два пальца двигают страницу, а с Ctrl или щипком, где система это позволяет, меняют масштаб."
 "%{count} already downloaded": "уже загружено: %{count}"
 "Already downloaded in this quality": "Уже загружено в этом качестве"

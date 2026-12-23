@@ -165,7 +165,6 @@ _version: 1
 "Open the folder": "Ordner öffnen"
 "Read": "Lesen"
 "Skip, do not download (%{count})": "Auslassen, nicht herunterladen (%{count})"
-"f%{view}: open in the library": "f%{view}: in der Bibliothek öffnen"
 "The wheel zooms, dragging moves the page, a double click shows it whole. On a trackpad, two fingers move it, and zoom with Ctrl or by pinching where the system allows it.": "Das Mausrad zoomt, Ziehen verschiebt die Seite, ein Doppelklick zeigt sie ganz. Auf dem Touchpad verschieben zwei Finger die Seite und zoomen mit Strg oder durch Zusammenziehen, wo das System es zulässt."
 "%{count} already downloaded": "%{count} bereits heruntergeladen"
 "Already downloaded in this quality": "In dieser Qualität bereits heruntergeladen"
