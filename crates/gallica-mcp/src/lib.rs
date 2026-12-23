@@ -1166,10 +1166,7 @@ impl Session {
                 .map(|item| PlanEntry {
                     downloaded: state.is_present(item.id),
                     ark: item.ark.name().to_string(),
-                    date: item
-                        .date
-                        .map(|d| d.to_string())
-                        .or_else(|| item.year.map(|y| y.to_string())),
+                    date: item.date_label(),
                     label: item.label.clone(),
                     views: item.views,
                 })

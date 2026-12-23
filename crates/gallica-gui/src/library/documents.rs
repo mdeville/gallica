@@ -139,6 +139,7 @@ fn documents_table(
             (t!("state"), Column::exact(110.0)),
             (t!("title"), Column::remainder().at_least(100.0).clip(true)),
         ],
+        checkboxes: true,
         ticks: None,
         all: t!("Select everything, or nothing"),
     };

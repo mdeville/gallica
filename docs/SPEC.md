@@ -356,7 +356,7 @@ Full-resolution runs open a confirmation dialog with the time estimate.
 - `CentralPanel`: Queue as a `TableBuilder`. A checkbox leaves an item out of
   the download, also during a run if it has not started. Shift and Ctrl select
   several rows, and the context menu acts on all of them (`list.rs`, shared
-  with the documents of the library). The items on disk already with the same
+  with the documents of the library and the results of the catalogue). The items on disk already with the same
   settings are shown as skipped and do not count in the estimate: the engine
   looks them up when it plans, and again when the variant, the text, the
   overwriting or the folder changes. The row clicked last

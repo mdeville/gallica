@@ -77,6 +77,8 @@ pub struct SearchWindow {
     pub form: SearchForm,
     /// What is wrong with the form.
     pub error: Option<String>,
+    /// The results selected, by their place in the page.
+    pub selection: Selection<usize>,
     /// Put the keyboard in the first field: the window has just opened.
     pub focus: bool,
 }

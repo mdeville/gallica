@@ -1,5 +1,5 @@
-//! A table of rows to select, with a checkbox each and a context menu. The
-//! queue and the documents of the library are both one.
+//! A table of rows to select, with a context menu and maybe a checkbox each:
+//! the queue, the documents of the library, the results of the catalogue.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -111,6 +111,8 @@ pub struct List<'a, K> {
     pub keys: &'a [K],
     /// The titles of the columns and their sizes.
     pub columns: Vec<(Cow<'a, str>, Column)>,
+    /// The rows have a checkbox.
+    pub checkboxes: bool,
     /// What the checkbox of a row is about. Without it, it selects the row.
     pub ticks: Option<&'a dyn Fn(usize) -> Tick<'a>>,
     /// Said of the checkbox above the others.
@@ -124,6 +126,8 @@ pub struct Done<K> {
     pub clicked: Option<K>,
     /// The rows ticked or not, when the checkboxes do not select.
     pub ticked: Option<(Vec<K>, bool)>,
+    /// The row clicked twice.
+    pub double_clicked: Option<K>,
 }
 
 impl<K: Ord + Clone> List<'_, K> {
@@ -139,17 +143,21 @@ impl<K: Ord + Clone> List<'_, K> {
         let List {
             keys,
             columns,
+            checkboxes,
             ticks,
             all,
         } = self;
         let mut done = Done {
             clicked: None,
             ticked: None,
+            double_clicked: None,
         };
         // Otherwise clicks on the text select it and not the row.
         ui.style_mut().interaction.selectable_labels = false;
         let modifiers = ui.input(|i| i.modifiers);
-        if ui.memory(|m| m.focused().is_none())
+        // Another list may be behind.
+        if ui.rect_contains_pointer(ui.max_rect())
+            && ui.memory(|m| m.focused().is_none())
             && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, egui::Key::A))
         {
             selection.rows = keys.iter().cloned().collect();
@@ -165,35 +173,39 @@ impl<K: Ord + Clone> List<'_, K> {
         let mut table = TableBuilder::new(ui)
             .striped(true)
             .sense(egui::Sense::click())
-            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::exact(20.0));
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
+        if checkboxes {
+            table = table.column(Column::exact(20.0));
+        }
         for (_, column) in &columns {
             table = table.column(*column);
         }
         table
             .header(ROW_HEIGHT, |mut header| {
-                header.col(|ui| {
-                    let can_change: Vec<(usize, bool)> = (0..keys.len())
-                        .map(|row| (row, tick(selection, row)))
-                        .filter(|(_, tick)| tick.enabled)
-                        .map(|(row, tick)| (row, tick.on))
-                        .collect();
-                    let on = can_change.iter().filter(|(_, on)| *on).count();
-                    let mut every = on > 0 && on == can_change.len();
-                    let some = on > 0 && !every;
-                    let checkbox = egui::Checkbox::without_text(&mut every).indeterminate(some);
-                    let checkbox = ui
-                        .add_enabled(!can_change.is_empty(), checkbox)
-                        .on_hover_text(all);
-                    if checkbox.changed() {
-                        let rows = can_change.iter().map(|(row, _)| keys[*row].clone());
-                        match ticks {
-                            Some(_) => done.ticked = Some((rows.collect(), every)),
-                            None if every => selection.rows = rows.collect(),
-                            None => selection.rows.clear(),
+                if checkboxes {
+                    header.col(|ui| {
+                        let can_change: Vec<(usize, bool)> = (0..keys.len())
+                            .map(|row| (row, tick(selection, row)))
+                            .filter(|(_, tick)| tick.enabled)
+                            .map(|(row, tick)| (row, tick.on))
+                            .collect();
+                        let on = can_change.iter().filter(|(_, on)| *on).count();
+                        let mut every = on > 0 && on == can_change.len();
+                        let some = on > 0 && !every;
+                        let checkbox = egui::Checkbox::without_text(&mut every).indeterminate(some);
+                        let checkbox = ui
+                            .add_enabled(!can_change.is_empty(), checkbox)
+                            .on_hover_text(all);
+                        if checkbox.changed() {
+                            let rows = can_change.iter().map(|(row, _)| keys[*row].clone());
+                            match ticks {
+                                Some(_) => done.ticked = Some((rows.collect(), every)),
+                                None if every => selection.rows = rows.collect(),
+                                None => selection.rows.clear(),
+                            }
                         }
-                    }
-                });
+                    });
+                }
                 for (title, _) in &columns {
                     header.col(|ui| {
                         ui.strong(&**title);
@@ -204,30 +216,32 @@ impl<K: Ord + Clone> List<'_, K> {
                 body.rows(ROW_HEIGHT, keys.len(), |mut row| {
                     let i = row.index();
                     row.set_selected(selection.rows.contains(&keys[i]));
-                    row.col(|ui| {
-                        let Tick {
-                            mut on,
-                            enabled,
-                            why,
-                        } = tick(selection, i);
-                        let checkbox = egui::Checkbox::without_text(&mut on);
-                        let mut checkbox = ui.add_enabled(enabled, checkbox);
-                        if !why.is_empty() {
-                            checkbox = checkbox.on_disabled_hover_text(why);
-                        }
-                        if !checkbox.changed() {
-                            return;
-                        }
-                        if ticks.is_none() {
-                            selection.tick(keys, i, modifiers.shift, on);
-                            return;
-                        }
-                        let range = selection.range(keys, i).filter(|_| modifiers.shift);
-                        let rows = range.map(<[K]>::to_vec);
-                        let rows = rows.unwrap_or_else(|| selection.around(keys, i));
-                        selection.anchor = Some(keys[i].clone());
-                        done.ticked = Some((rows, on));
-                    });
+                    if checkboxes {
+                        row.col(|ui| {
+                            let Tick {
+                                mut on,
+                                enabled,
+                                why,
+                            } = tick(selection, i);
+                            let checkbox = egui::Checkbox::without_text(&mut on);
+                            let mut checkbox = ui.add_enabled(enabled, checkbox);
+                            if !why.is_empty() {
+                                checkbox = checkbox.on_disabled_hover_text(why);
+                            }
+                            if !checkbox.changed() {
+                                return;
+                            }
+                            if ticks.is_none() {
+                                selection.tick(keys, i, modifiers.shift, on);
+                                return;
+                            }
+                            let range = selection.range(keys, i).filter(|_| modifiers.shift);
+                            let rows = range.map(<[K]>::to_vec);
+                            let rows = rows.unwrap_or_else(|| selection.around(keys, i));
+                            selection.anchor = Some(keys[i].clone());
+                            done.ticked = Some((rows, on));
+                        });
+                    }
                     for column in 0..columns.len() {
                         row.col(|ui| cell(ui, i, column));
                     }
@@ -240,6 +254,9 @@ impl<K: Ord + Clone> List<'_, K> {
                     }
                     if response.clicked() || response.secondary_clicked() {
                         done.clicked = Some(keys[i].clone());
+                    }
+                    if response.double_clicked() {
+                        done.double_clicked = Some(keys[i].clone());
                     }
                     response.context_menu(|ui| menu(ui, &selection.around(keys, i)));
                 });

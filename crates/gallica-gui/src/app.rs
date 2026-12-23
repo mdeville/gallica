@@ -108,6 +108,13 @@ impl GuiApp {
         }
     }
 
+    /// Makes a URL or an ARK the target, and looks it up.
+    pub fn set_target(&mut self, target: String) {
+        self.gui.buffers.target.clone_from(&target);
+        self.dispatch(Action::SetInput(target));
+        self.dispatch(Action::Resolve);
+    }
+
     /// Takes in what the engine reported since the last frame.
     pub fn pump_events(&mut self) {
         let mut resync = false;

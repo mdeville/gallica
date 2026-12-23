@@ -135,19 +135,15 @@ pub(super) fn results(
         return;
     }
     ui.horizontal(|ui| {
-        ui.label(t!(
-            "%{count} results, %{first}–%{last}",
-            count = format::count(found.total),
-            first = found.start,
-            last = u64::from(found.start) + found.hits.len() as u64 - 1
-        ));
-        let previous = ui.add_enabled(found.start > 1, egui::Button::new(t!("◀ Previous")));
-        if previous.clicked() {
-            todo.push(turn(found.start.saturating_sub(PAGE_LIMIT).max(1)));
-        }
-        let next = ui.add_enabled(found.next().is_some(), egui::Button::new(t!("Next ▶")));
-        if let Some(next) = found.next().filter(|_| next.clicked()) {
-            todo.push(turn(next));
+        let last = u64::from(found.start) + found.hits.len() as u64 - 1;
+        let shown = (found.start.into(), last);
+        let after = found.next();
+        match widgets::pager(ui, found.total, shown, found.start > 1, after.is_some()) {
+            Some(Turn::Previous) => {
+                todo.push(turn(found.start.saturating_sub(PAGE_LIMIT).max(1)));
+            }
+            Some(Turn::Next) => todo.extend(after.map(&turn)),
+            None => {}
         }
         ui.separator();
         let pages: Vec<(String, u32)> = found

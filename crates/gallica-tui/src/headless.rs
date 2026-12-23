@@ -501,10 +501,7 @@ impl Driver {
                     } else {
                         " "
                     },
-                    item.date
-                        .map(|d| d.to_string())
-                        .or_else(|| item.year.map(|y| y.to_string()))
-                        .unwrap_or_default(),
+                    item.date_label().unwrap_or_default(),
                     item.ark.name(),
                     item.label
                 );

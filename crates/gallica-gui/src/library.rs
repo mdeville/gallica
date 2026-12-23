@@ -26,6 +26,7 @@ use crate::list::{List, Selection};
 use crate::panels::{GREEN, RED, YELLOW};
 use crate::thumbs::{Thumbnail, Thumbnails};
 use crate::viewer::Viewer;
+use crate::widgets::{self, Turn};
 
 mod collections;
 mod documents;
@@ -459,10 +460,7 @@ fn apply(app: &mut GuiApp, todo: Todo) {
         Todo::Export(collection, format) => pick_export(app, collection, format),
         Todo::Target(ark) => {
             show(app, false);
-            let address = ark.gallica_url().to_string();
-            app.gui.buffers.target = address.clone();
-            app.dispatch(Action::SetInput(address));
-            app.dispatch(Action::Resolve);
+            app.set_target(ark.gallica_url().to_string());
         }
     }
 }

@@ -78,6 +78,8 @@ impl Gui {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let settings = Settings {
             output_dir: root.to_path_buf(),
+            // Nothing listens there: a test never reaches Gallica.
+            base_url: Some("http://127.0.0.1:9".into()),
             ..Settings::default()
         };
         let (tx, mut rx) = gallica_core::engine::channel();
@@ -283,7 +285,7 @@ fn groups_the_pages_ticked() {
 
 /// `true` for what is there to be clicked, and not a text of the same words.
 fn pressed(node: &egui_kittest::kittest::AccessKitNode<'_>) -> bool {
-    matches!(node.role(), egui::Role::Button | egui::Role::CheckBox)
+    matches!(node.role(), egui::Role::Button | egui::Role::CheckBox) && !node.is_disabled()
 }
 
 /// The issue as an item of a plan, already downloaded, and one to come.
@@ -365,10 +367,21 @@ fn deletes_a_document_once_confirmed() {
     let row = gui.harness.get_by_label(ISSUE).rect().center();
     let dir = root.path().join("cb327110547 - Les Belles images");
     let issue = dir.join(format!("1921/1921-11-03 {ISSUE}"));
-    for (answer, there) in [("No", true), ("Yes", false)] {
+    for (answer, there) in [("Escape", true), ("No", true), ("Yes", false)] {
         gui.press(row, egui::PointerButton::Secondary, egui::Modifiers::NONE);
         gui.click("Delete…");
-        gui.click(answer);
+        if answer == "Escape" {
+            gui.until_shown("Tags and notes are kept");
+            // Enter is not enough to delete.
+            gui.harness.key_press(Key::Enter);
+            gui.harness.step();
+            gui.until_shown("Tags and notes are kept");
+            gui.harness.key_press(Key::Escape);
+            gui.harness.step();
+            gui.until("closed", |h| h.query_by_label("Yes").is_none());
+        } else {
+            gui.click(answer);
+        }
         if there {
             gui.harness.step();
             assert!(issue.is_dir());
@@ -437,4 +450,46 @@ fn deletes_several_documents_or_a_whole_title() {
         assert_eq!(top.exists(), !whole);
         assert!(gui.harness.state().gui.library.title.is_none() || !whole);
     }
+}
+
+#[test]
+fn a_result_of_the_catalogue_becomes_the_target() {
+    let root = tempfile::tempdir().unwrap();
+    let mut gui = Gui::of(root.path(), false);
+    let hit = |ark: Option<&str>, title: &str| gallica_core::SearchHit {
+        ark: ark.map(|ark| Ark::new(ark).unwrap()),
+        title: Some(title.into()),
+        ..Default::default()
+    };
+    let app = gui.harness.state_mut();
+    app.core.state.search.catalogue = Lookup::Done(gallica_core::SearchPage {
+        cql: String::new(),
+        total: 2,
+        start: 1,
+        next: None,
+        hits: vec![hit(None, "Sans ARK"), hit(Some(ISSUE), "Les Belles images")],
+        diagnostics: vec![],
+    });
+    app.gui.search.show();
+    gui.until_shown("2 results, 1–2");
+    let at = |gui: &Gui, text: &str| gui.harness.get_by_label(text).rect().center();
+    let secondary = egui::PointerButton::Secondary;
+    let place = at(&gui, "Sans ARK");
+    gui.press(place, secondary, egui::Modifiers::NONE);
+    gui.until_shown("This result has no ARK");
+    gui.harness.key_press(Key::Escape);
+    gui.harness.step();
+    let place = at(&gui, "Les Belles images");
+    gui.press(place, secondary, egui::Modifiers::NONE);
+    gui.until_shown("Copy the ARK");
+    gui.harness.key_press(Key::Escape);
+    gui.harness.step();
+    gui.harness.step();
+
+    // The other one has no ARK, hence no button to press.
+    gui.click("Use as target");
+    let app = gui.harness.state();
+    assert!(app.gui.buffers.target.ends_with(ISSUE));
+    assert_eq!(app.core.state.target.input, app.gui.buffers.target);
+    assert!(!app.gui.search.open);
 }

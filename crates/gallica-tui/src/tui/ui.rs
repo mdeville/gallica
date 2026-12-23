@@ -349,11 +349,7 @@ fn queue_row<'a>(
 ) -> Row<'a> {
     let default = ItemState::default();
     let st = state.unwrap_or(&default);
-    let date = item
-        .date
-        .map(|d| d.to_string())
-        .or_else(|| item.year.map(|y| y.to_string()))
-        .unwrap_or_default();
+    let date = item.date_label().unwrap_or_default();
     let total = st.total_views.or(item.views);
     let views = total
         .map(|t| format!("{}/{t}", st.done_views))

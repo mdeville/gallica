@@ -121,6 +121,7 @@ fn table(app: &mut GuiApp, ui: &mut Ui, plan: &Plan) {
             (t!("state"), Column::exact(80.0)),
             (t!("progress"), Column::remainder().at_least(120.0)),
         ],
+        checkboxes: true,
         ticks: Some(&ticks),
         all: t!("Download everything, or nothing"),
     };
@@ -151,9 +152,7 @@ fn cell(app: &GuiApp, ui: &mut Ui, item: &PlanItem, column: usize) {
     let total = st.total_views.or(item.views);
     match column {
         0 => {
-            let year = || item.year.map(|y| y.to_string());
-            let date = item.date.map(|d| d.to_string()).or_else(year);
-            ui.label(date.unwrap_or_default());
+            ui.label(item.date_label().unwrap_or_default());
         }
         1 => {
             ui.label(item.ark.name());

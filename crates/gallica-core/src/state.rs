@@ -216,6 +216,14 @@ pub struct PlanItem {
     pub views: Option<u32>,
 }
 
+impl PlanItem {
+    /// When it was published, as far as known: the day, else the year.
+    pub fn date_label(&self) -> Option<String> {
+        let year = || self.year.map(|year| year.to_string());
+        self.date.map(|date| date.to_string()).or_else(year)
+    }
+}
+
 /// Cost estimate of a plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Estimate {

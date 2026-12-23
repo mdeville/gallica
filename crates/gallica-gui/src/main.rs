@@ -16,6 +16,7 @@ mod queue;
 mod state;
 mod thumbs;
 mod viewer;
+mod widgets;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

@@ -97,24 +97,7 @@ pub(super) fn confirm_delete(app: &mut GuiApp, ctx: &egui::Context, todo: &mut V
             folder = documents[0].path
         ),
     };
-    let mut answer = None;
-    egui::Window::new(t!("Confirm"))
-        .id(egui::Id::unique("delete from the library"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            ui.label(question);
-            ui.horizontal(|ui| {
-                if ui.button(t!("Yes")).clicked() {
-                    answer = Some(true);
-                }
-                if ui.button(t!("No")).clicked() {
-                    answer = Some(false);
-                }
-            });
-        });
+    let answer = widgets::confirm(ctx, "delete from the library", &question, true);
     if let Some(yes) = answer {
         let deletion = app.gui.library.deleting.take().filter(|_| yes);
         let view = &mut app.gui.library;

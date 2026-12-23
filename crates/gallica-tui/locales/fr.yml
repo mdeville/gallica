@@ -101,7 +101,7 @@ _version: 1
 "any": "tous"
 "Enter searches. All the lines given must match.": "Enter lance la recherche. Toutes les lignes remplies doivent correspondre."
 "searching...": "recherche..."
-"↑↓ select · Enter take as target · ←→ page · Tab form · Esc close": "↑↓ choisir · Enter prendre pour cible · ←→ page · Tab formulaire · Esc fermer"
+"↑↓ select · Enter take as target · ←→ page · Tab form · Esc close": "↑↓ choisir · Enter cibler · ←→ page · Tab formulaire · Esc fermer"
 "↑↓ line · Enter search · ←→ kind · Tab results · Esc close": "↑↓ ligne · Enter chercher · ←→ type · Tab résultats · Esc fermer"
 "type": "type"
 "title": "titre"

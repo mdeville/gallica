@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 use egui::{Color32, RichText, Ui};
-use egui_extras::{Column, TableBuilder};
+use egui_extras::Column;
 use gallica_core::{
     Action, Confirm, DocumentKind, LogLevel, Lookup, Phase, SearchPage, TargetStatus, VariantSpec,
     format, lang,
@@ -12,6 +12,8 @@ use gallica_core::{
 use rust_i18n::t;
 
 use crate::app::{GuiApp, warn};
+use crate::list::{List, Selection};
+use crate::{menu, widgets};
 
 pub const GREEN: Color32 = Color32::from_rgb(0x3c, 0xb0, 0x43);
 pub const YELLOW: Color32 = Color32::from_rgb(0xd9, 0xa4, 0x00);
@@ -151,9 +153,7 @@ pub fn target_panel(app: &mut GuiApp, ui: &mut Ui) {
                 || submitted)
                 && !app.gui.buffers.target.trim().is_empty()
             {
-                let text = app.gui.buffers.target.trim().to_string();
-                app.dispatch(Action::SetInput(text));
-                app.dispatch(Action::Resolve);
+                app.set_target(app.gui.buffers.target.trim().to_string());
             }
             if ui
                 .button(t!("🔍 Search…"))
@@ -534,25 +534,7 @@ fn progress(app: &mut GuiApp, ui: &mut Ui) {
 /// Confirmation and about windows.
 pub fn dialogs(app: &mut GuiApp, ctx: &egui::Context) {
     if let Some(confirm) = app.gui.confirm {
-        let mut answer: Option<bool> = None;
-        egui::Window::new(t!("Confirm"))
-            .id(egui::Id::unique("confirm"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.set_max_width(420.0);
-                ui.label(confirm.message());
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button(t!("Yes")).clicked() {
-                        answer = Some(true);
-                    }
-                    if ui.button(t!("No")).clicked() {
-                        answer = Some(false);
-                    }
-                });
-            });
+        let answer = widgets::confirm(ctx, "confirm", &confirm.message(), false);
         if let Some(yes) = answer {
             app.gui.confirm = None;
             if yes {
@@ -627,7 +609,7 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
                     egui::ComboBox::from_id_salt("search kind")
                         .selected_text(form.kind.map_or(t!("any"), DocumentKind::label))
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut form.kind, None, "any");
+                            ui.selectable_value(&mut form.kind, None, t!("any"));
                             for kind in DocumentKind::ALL {
                                 ui.selectable_value(&mut form.kind, Some(kind), kind.label());
                             }
@@ -658,32 +640,19 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
                     }
                     (None, Lookup::Done(page)) => match page.range() {
                         Some((first, last)) => {
-                            ui.label(format!(
-                                "{}",
-                                t!(
-                                    "%{count} results, %{first}–%{last}",
-                                    count = format::count(page.total.into()),
-                                    first = first,
-                                    last = last
-                                )
-                            ));
-                            let previous = state.previous_page();
-                            let next = state.next_page();
-                            if ui
-                                .add_enabled(
-                                    previous.is_some(),
-                                    egui::Button::new(t!("◀ Previous")),
-                                )
-                                .clicked()
-                            {
-                                turn = previous;
-                            }
-                            if ui
-                                .add_enabled(next.is_some(), egui::Button::new(t!("Next ▶")))
-                                .clicked()
-                            {
-                                turn = next;
-                            }
+                            let (previous, next) = (state.previous_page(), state.next_page());
+                            let chosen = widgets::pager(
+                                ui,
+                                page.total.into(),
+                                (first.into(), last.into()),
+                                previous.is_some(),
+                                next.is_some(),
+                            );
+                            turn = match chosen {
+                                Some(widgets::Turn::Previous) => previous,
+                                Some(widgets::Turn::Next) => next,
+                                None => None,
+                            };
                         }
                         None => {
                             ui.colored_label(YELLOW, t!("No result"));
@@ -694,7 +663,7 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
             ui.separator();
             if let Some(page) = state.catalogue.done().filter(|p| !p.hits.is_empty()) {
                 let busy = app.core.state.run.phase.is_active();
-                take = search_results(ui, page, busy);
+                take = search_results(ui, page, &mut window.selection, busy);
             }
         });
 
@@ -704,101 +673,106 @@ pub fn search_window(app: &mut GuiApp, ctx: &egui::Context) {
         match window.form.request() {
             Ok(request) => {
                 window.error = None;
+                window.selection.clear();
                 app.dispatch(Action::Search(request));
             }
             Err(message) => window.error = Some(message),
         }
     }
     if let Some(request) = turn {
+        app.gui.search.selection.clear();
         app.dispatch(Action::Search(request));
     }
     if let Some(target) = take {
         app.gui.search.open = false;
-        app.gui.buffers.target = target.clone();
-        app.dispatch(Action::SetInput(target));
-        app.dispatch(Action::Resolve);
+        app.set_target(target);
     }
 }
 
 /// The table of results. Returns the target of the one the user takes.
-fn search_results(ui: &mut Ui, page: &SearchPage, busy: bool) -> Option<String> {
-    let mut take = None;
-    let row_height = 20.0;
-    egui::ScrollArea::horizontal()
+fn search_results(
+    ui: &mut Ui,
+    page: &SearchPage,
+    selection: &mut Selection<usize>,
+    busy: bool,
+) -> Option<String> {
+    let keys: Vec<usize> = (0..page.hits.len()).collect();
+    let list = List {
+        keys: &keys,
+        columns: vec![
+            ("#".into(), Column::exact(44.0)),
+            (t!("date"), Column::exact(90.0)),
+            (t!("type"), Column::exact(90.0)),
+            ("ark".into(), Column::exact(100.0)),
+            (t!("title"), Column::remainder().at_least(160.0).clip(true)),
+            ("".into(), Column::exact(100.0)),
+        ],
+        checkboxes: false,
+        ticks: None,
+        all: "".into(),
+    };
+    let mut taken = None;
+    let mut chosen = None;
+    let cell = |ui: &mut Ui, i: usize, column: usize| {
+        let hit = &page.hits[i];
+        match column {
+            0 => {
+                ui.label((page.start as usize + i).to_string());
+            }
+            1 => {
+                ui.label(hit.date.as_deref().unwrap_or(""));
+            }
+            2 => {
+                ui.label(hit.typedoc.as_deref().unwrap_or(""));
+            }
+            3 => {
+                ui.label(hit.ark.as_ref().map_or("?", |ark| ark.name()));
+            }
+            4 => {
+                let untitled = t!("(no title)");
+                let title = ui.label(hit.title.as_deref().unwrap_or(&untitled));
+                let authors = hit.authors.join("; ");
+                if !authors.is_empty() {
+                    title.on_hover_text(authors);
+                }
+            }
+            _ => {
+                let button = egui::Button::new(t!("Use as target")).small();
+                if ui
+                    .add_enabled(hit.ark.is_some() && !busy, button)
+                    .on_disabled_hover_text(if busy {
+                        t!("A run is in progress")
+                    } else {
+                        t!("This result has no ARK")
+                    })
+                    .clicked()
+                {
+                    taken = Some(i);
+                }
+            }
+        }
+    };
+    let item_menu = |ui: &mut Ui, rows: &[usize]| {
+        let hits = rows.iter().filter_map(|i| page.hits.get(*i));
+        let arks: Vec<_> = hits.filter_map(|hit| hit.ark.as_ref()).collect();
+        if let &[i] = rows {
+            let button = egui::Button::new(t!("Use as target"));
+            if ui.add_enabled(!arks.is_empty() && !busy, button).clicked() {
+                chosen = Some(i);
+            }
+        }
+        if arks.is_empty() {
+            ui.label(RichText::new(t!("This result has no ARK")).weak());
+        } else {
+            menu::links(ui, &arks);
+        }
+    };
+    let done = egui::ScrollArea::horizontal()
         .id_salt("search results")
-        .show(ui, |ui| {
-            ui.style_mut().interaction.selectable_labels = false;
-            TableBuilder::new(ui)
-                .striped(true)
-                .sense(egui::Sense::click())
-                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                .column(Column::exact(44.0))
-                .column(Column::exact(90.0))
-                .column(Column::exact(90.0))
-                .column(Column::exact(100.0))
-                .column(Column::remainder().at_least(160.0).clip(true))
-                .column(Column::exact(100.0))
-                .header(row_height, |mut header| {
-                    for h in [
-                        "#".into(),
-                        t!("date"),
-                        t!("type"),
-                        "ark".into(),
-                        t!("title"),
-                        "".into(),
-                    ] {
-                        header.col(|ui| {
-                            ui.strong(h);
-                        });
-                    }
-                })
-                .body(|body| {
-                    body.rows(row_height, page.hits.len(), |mut row| {
-                        let i = row.index();
-                        let hit = &page.hits[i];
-                        let target = hit.target();
-                        row.col(|ui| {
-                            ui.label((page.start as usize + i).to_string());
-                        });
-                        row.col(|ui| {
-                            ui.label(hit.date.as_deref().unwrap_or(""));
-                        });
-                        row.col(|ui| {
-                            ui.label(hit.typedoc.as_deref().unwrap_or(""));
-                        });
-                        row.col(|ui| {
-                            ui.label(hit.ark.as_ref().map_or("?", |ark| ark.name()));
-                        });
-                        row.col(|ui| {
-                            let untitled = t!("(no title)");
-                            let title = hit.title.as_deref().unwrap_or(&untitled);
-                            let authors = hit.authors.join("; ");
-                            let label = ui.label(title);
-                            if !authors.is_empty() {
-                                label.on_hover_text(authors);
-                            }
-                        });
-                        let mut clicked = false;
-                        row.col(|ui| {
-                            clicked = ui
-                                .add_enabled(
-                                    target.is_some() && !busy,
-                                    egui::Button::new(t!("Use as target")).small(),
-                                )
-                                .on_disabled_hover_text(if busy {
-                                    t!("A run is in progress")
-                                } else {
-                                    t!("This result has no ARK")
-                                })
-                                .clicked();
-                        });
-                        if (clicked || row.response().double_clicked()) && !busy {
-                            take = target;
-                        }
-                    });
-                });
-        });
-    take
+        .show(ui, |ui| list.show(ui, selection, cell, item_menu))
+        .inner;
+    let row = taken.or(chosen).or(done.double_clicked)?;
+    page.hits.get(row)?.target().filter(|_| !busy)
 }
 
 /// The name of a language for the menu. Its own, unless the font to write

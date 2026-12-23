@@ -36,8 +36,9 @@ pub(super) fn page_view(app: &mut GuiApp, ui: &mut Ui, todo: &mut Vec<Todo>) {
     let (previous, next) = (beside(-1), beside(1));
     let read = |hit: Option<&PageHit>| Some(Todo::Read(ark.clone(), hit?.view?));
 
-    // The arrows move the cursor in a field that is edited.
-    if ui.ctx().memory(|m| m.focused().is_none()) {
+    // The arrows move the cursor in a field that is edited, and a question
+    // takes the keys.
+    if gui.confirm.is_none() && ui.ctx().memory(|m| m.focused().is_none()) {
         let pressed = |key| ui.input(|i| i.key_pressed(key));
         if pressed(Key::ArrowLeft) || pressed(Key::PageUp) {
             todo.extend(read(previous));
