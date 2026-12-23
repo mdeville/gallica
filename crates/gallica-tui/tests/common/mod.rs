@@ -75,3 +75,29 @@ pub async fn mock_gallica() -> MockServer {
         .await;
     server
 }
+
+/// Writes an issue of 8 views to an output directory, as a download does,
+/// with the text "Deux chevaliers" on the second. Returns its folder.
+pub fn issue_with_text(out: &Path) -> &'static str {
+    use gallica_core::gallica::Ark;
+    use gallica_core::gallica::document::{parse_oai_record, parse_pagination};
+    use gallica_core::job::{ItemMetadata, write_json};
+    use gallica_core::layout;
+
+    let folder = "bpt6k961263c - Les Belles images";
+    let dir = out.join(folder);
+    std::fs::create_dir_all(&dir).unwrap();
+    let metadata = ItemMetadata {
+        ark: Ark::new("bpt6k961263c").unwrap(),
+        record: parse_oai_record(&fixture("oairecord.xml")).unwrap(),
+        pagination: parse_pagination(&fixture("pagination.xml")).unwrap(),
+        variant: None,
+    };
+    write_json(&dir.join(layout::METADATA_FILE), &metadata).unwrap();
+    for view in 1..=8 {
+        std::fs::write(dir.join(format!("f{view:04}.jpg")), [view]).unwrap();
+    }
+    let text = "un\u{c}Deux chevaliers\u{c}\u{c}\u{c}\u{c}\u{c}\u{c}huit";
+    std::fs::write(dir.join(layout::TEXT_FILE), text).unwrap();
+    folder
+}

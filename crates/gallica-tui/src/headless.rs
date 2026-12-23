@@ -50,7 +50,7 @@ impl Printer {
         }
     }
 
-    fn set_bars(&self, multi: Option<MultiProgress>) {
+    pub(crate) fn set_bars(&self, multi: Option<MultiProgress>) {
         if let Ok(mut bars) = self.bars.lock() {
             *bars = multi;
         }
@@ -120,7 +120,7 @@ pub async fn search_text(cli: &Cli, request: TextSearchRequest) -> u8 {
 }
 
 /// The answer of a search, once it is there.
-fn answered<T: Clone>(lookup: &Lookup<T>) -> Option<Result<T, Failure>> {
+pub(crate) fn answered<T: Clone>(lookup: &Lookup<T>) -> Option<Result<T, Failure>> {
     match lookup {
         Lookup::Idle | Lookup::Running => None,
         Lookup::Done(answer) => Some(Ok(answer.clone())),
@@ -130,7 +130,7 @@ fn answered<T: Clone>(lookup: &Lookup<T>) -> Option<Result<T, Failure>> {
 
 /// Sends one action and waits for what `answer` finds in the state. The log
 /// says why there is none; the error is the exit code.
-async fn lookup<T>(
+pub(crate) async fn lookup<T>(
     cli: &Cli,
     action: Action,
     answer: impl Fn(&AppState) -> Option<Result<T, Failure>>,
@@ -163,7 +163,7 @@ async fn lookup<T>(
 
 /// Prints a line of a card: a label, then its value in the same column
 /// whatever the language.
-fn field(label: &str, value: impl std::fmt::Display) {
+pub(crate) fn field(label: &str, value: impl std::fmt::Display) {
     println!("{} {value}", crate::pad(label, 11));
 }
 
@@ -480,6 +480,13 @@ impl Driver {
             ));
         }
         println!("      {cost}");
+        let present = self.app.state.present_count();
+        if present > 0 {
+            println!(
+                "      {}",
+                t!("%{count} more are already downloaded", count = present)
+            );
+        }
         println!(
             "      {}",
             t!("into %{folder}", folder = settings.output_dir.display())
@@ -488,11 +495,13 @@ impl Driver {
             const MAX: usize = 60;
             for item in plan.items.iter().take(MAX) {
                 println!(
-                    "  {:<12} {:<16} {}",
-                    item.date
-                        .map(|d| d.to_string())
-                        .or_else(|| item.year.map(|y| y.to_string()))
-                        .unwrap_or_default(),
+                    "{} {:<12} {:<16} {}",
+                    if self.app.state.is_present(item.id) {
+                        "✓"
+                    } else {
+                        " "
+                    },
+                    item.date_label().unwrap_or_default(),
                     item.ark.name(),
                     item.label
                 );

@@ -79,9 +79,21 @@ pub struct Settings {
     /// Language of the messages, a code of [`crate::lang::LANGUAGES`]. The
     /// one of the system when absent.
     pub language: Option<String>,
+    /// Colours of the desktop application, those of the system when absent.
+    pub theme: Option<Theme>,
     /// Address the MCP server listens on when an application starts it,
     /// [`DEFAULT_MCP_LISTEN`] when absent.
     pub mcp_listen: Option<SocketAddr>,
+}
+
+/// Colours of the desktop application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// Dark on light.
+    Light,
+    /// Light on dark.
+    Dark,
 }
 
 impl Default for Settings {
@@ -99,6 +111,7 @@ impl Default for Settings {
             min_request_interval_ms: None,
             base_url: None,
             language: None,
+            theme: None,
             mcp_listen: None,
         }
     }
@@ -225,6 +238,7 @@ impl Settings {
             min_request_interval_ms: None,
             base_url: None,
             language: None,
+            theme: None,
             mcp_listen: None,
             ..self.clone()
         }
@@ -238,6 +252,7 @@ impl Settings {
             min_request_interval_ms: self.min_request_interval_ms,
             base_url: self.base_url.take(),
             language: self.language.take(),
+            theme: self.theme,
             mcp_listen: self.mcp_listen,
             ..job
         };

@@ -7,6 +7,8 @@ use gallica_core::search::DEFAULT_LIMIT;
 use gallica_core::{DocumentKind, Settings, VariantSpec, Verbosity, format, lang};
 use rust_i18n::t;
 
+use crate::library::LibraryArgs;
+
 /// Bulk downloader for Gallica, the digital library of the BnF.
 #[derive(Debug, Parser)]
 #[command(name = "gallica", version, about, long_about = None)]
@@ -197,6 +199,9 @@ pub enum Command {
         #[arg(long, value_name = "N")]
         view: Option<u32>,
     },
+    /// Work on what was downloaded, in the output directory: list it, search
+    /// it, annotate it. Never contacts Gallica.
+    Library(LibraryArgs),
     /// Open the terminal UI.
     Tui {
         /// Gallica URL or ARK to start with.

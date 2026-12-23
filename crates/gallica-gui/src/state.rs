@@ -2,10 +2,12 @@
 
 use rust_i18n::t;
 use std::path::PathBuf;
-use std::sync::mpsc;
 
 use gallica_core::{AppState, Confirm, SearchForm, VariantSpec, format};
 
+use crate::library::LibraryView;
+use crate::list::Selection;
+use crate::picker::Picker;
 use crate::thumbs::Thumbnails;
 
 /// Width suggested for the `width:<px>` variant.
@@ -75,6 +77,8 @@ pub struct SearchWindow {
     pub form: SearchForm,
     /// What is wrong with the form.
     pub error: Option<String>,
+    /// The results selected, by their place in the page.
+    pub selection: Selection<usize>,
     /// Put the keyboard in the first field: the window has just opened.
     pub focus: bool,
 }
@@ -92,8 +96,8 @@ impl SearchWindow {
 pub struct GuiState {
     /// Text buffers.
     pub buffers: Buffers,
-    /// Selected queue row.
-    pub selected: Option<usize>,
+    /// The rows of the queue selected.
+    pub selection: Selection<gallica_core::ItemId>,
     /// Pending question.
     pub confirm: Option<Confirm>,
     /// About window shown.
@@ -109,12 +113,14 @@ pub struct GuiState {
     pub mcp: Option<gallica_mcp::http::Running>,
     /// Log panel expanded.
     pub show_log: bool,
-    /// Result channel of a folder picker in progress.
-    pub folder_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
-    /// Result channel of a job file picker in progress.
-    pub job_picker: Option<mpsc::Receiver<Option<PathBuf>>>,
-    /// Previews of the images of the selected item.
+    /// The dialog to choose the output folder.
+    pub folder_picker: Picker<PathBuf>,
+    /// The dialog to choose a job file.
+    pub job_picker: Picker<PathBuf>,
+    /// Small images of the pages, for all the views.
     pub thumbnails: Thumbnails,
+    /// The library.
+    pub library: LibraryView,
 }
 
 #[cfg(test)]

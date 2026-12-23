@@ -16,10 +16,12 @@
 
 	[workspace.dependencies]
 		axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+		blake3 = "1"
 		bytes = "1"
 		clap = { version = "4", features = ["derive", "wrap_help"] }
 		config = { version = "0.15", default-features = false, features = ["toml"] }
 		crossterm = { version = "0.29", features = ["event-stream"] }
+		csv = "1"
 		directories = "6"
 		eframe = { version = "0.38", default-features = false, features = [
 			"clipboard",
@@ -31,11 +33,14 @@
 		] }
 		egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 		egui_extras = "0.38"
+		egui_kittest = "0.38"
 		fastrand = "2"
+		flate2 = "1"
 		fontdb = "0.24"
 		futures = "0.3"
 		html-escape = "0.3"
 		image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+		imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png", "tiff"] }
 		indicatif = "0.18"
 		insta = "1"
 		jiff = "1"
@@ -59,6 +64,7 @@
 			"transport-io",
 			"transport-streamable-http-server",
 		] }
+		rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 		rust-i18n = "4"
 		rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 		serde = { version = "1", features = ["derive", "rc"] }
@@ -73,6 +79,7 @@
 		tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 		unicode-width = "0.2"
 		url = "2"
+		walkdir = "3"
 		webpki-roots = "1"
 
 [profile.release]

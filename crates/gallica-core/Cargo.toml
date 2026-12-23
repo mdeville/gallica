@@ -8,11 +8,16 @@
 	version.workspace = true
 
 [dependencies]
+	blake3.workspace = true
 	config.workspace = true
+	csv.workspace = true
 	directories.workspace = true
+	flate2.workspace = true
 	futures.workspace = true
 	gallica = { path = "../gallica" }
+	imagesize.workspace = true
 	jiff.workspace = true
+	rusqlite.workspace = true
 	rust-i18n.workspace = true
 	serde.workspace = true
 	serde_json.workspace = true
@@ -24,6 +29,7 @@
 	tracing.workspace = true
 	tracing-log.workspace = true
 	tracing-subscriber.workspace = true
+	walkdir.workspace = true
 
 [dev-dependencies]
 	log = "0.4"

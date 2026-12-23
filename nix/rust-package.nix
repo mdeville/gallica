@@ -41,7 +41,8 @@ let
           pkgs.buildPackages.nasm
         ];
         dontUseCmakeConfigure = true;
-        preBuild = "unset AWS_LC_SYS_USE_SYSTEM";
+        # Likewise for SQLite, which is bundled.
+        preBuild = "unset AWS_LC_SYS_USE_SYSTEM LIBSQLITE3_SYS_USE_PKG_CONFIG";
         cargoBuildFlags = cargoFlags;
         cargoTestFlags = cargoFlags;
         # Integration tests spin up a local mock server; fine in the sandbox.

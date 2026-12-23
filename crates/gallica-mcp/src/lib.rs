@@ -12,11 +12,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gallica_core::engine::{EventReceiver, channel};
+use gallica_core::gallica::Ark;
+use gallica_core::library::{DEFAULT_PAGES, PageCard, PageHit};
 use gallica_core::search::MAX_LIMIT;
 use gallica_core::{
-    Action, App, Command, DocumentKind, Engine, Event, Failure, ItemStatus, Lookup, Phase,
-    Resolved, SearchPage, SearchRequest, Settings, TargetStatus, TextMatches, TextSearchRequest,
-    VariantSpec, format, layout,
+    Action, App, Command, DocumentKind, Engine, Event, Failure, ItemStatus, LibraryAnswer,
+    LibraryRequest, Lookup, PageQuery, Phase, Resolved, SearchPage, SearchRequest, Settings,
+    TargetStatus, TextMatches, TextSearchRequest, VariantSpec, format, layout,
 };
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -34,6 +36,8 @@ const MAX_PLAN_ITEMS: usize = 100;
 const MAX_FAILURES: usize = 50;
 /// Matches listed by the `search_text` tool.
 const MAX_TEXT_MATCHES: usize = 100;
+/// Most pages listed by the `library_search` tool.
+const MAX_LIBRARY_PAGES: u32 = 100;
 /// Time between two progress notifications of a download.
 const PROGRESS_PERIOD: Duration = Duration::from_secs(1);
 
@@ -245,6 +249,9 @@ pub struct PlanReport {
     pub output_dir: String,
     /// Number of items: issues of a periodical, or the one document.
     pub items_total: usize,
+    /// How many of them are on disk already with these settings. They are not
+    /// downloaded again, and what follows is about the others.
+    pub items_downloaded: usize,
     /// Number of views. A guess when `views_known` is false.
     pub views: u64,
     /// Whether `views` was counted rather than guessed.
@@ -271,6 +278,8 @@ pub struct PlanReport {
 /// One item of a plan.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct PlanEntry {
+    /// Whether it is on disk already with these settings.
+    pub downloaded: bool,
     /// The ARK name.
     pub ark: String,
     /// Date of the issue, or its year.
@@ -530,6 +539,135 @@ pub struct ItemFailure {
     pub error: String,
 }
 
+/// What to look for in the library.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct LibrarySearchParams {
+    /// Words of the text of the pages, which must all be there. Accents and
+    /// plurals do not matter. `"several words"` in quotes are looked for
+    /// together, and `chev*` finds what starts with it. May be left out when
+    /// another criterion is given.
+    pub query: Option<String>,
+    /// Only in this document or periodical: an ARK, a Gallica URL, or words
+    /// of the title.
+    pub within: Option<String>,
+    /// Only these years: a year (`1921`) or a range (`1921-1925`).
+    pub years: Option<String>,
+    /// Only pages the user gave this tag.
+    pub tag: Option<String>,
+    /// Only pages of this collection of the user.
+    pub collection: Option<String>,
+    /// Position of the first result, from 1.
+    pub start: Option<u32>,
+    /// Number of results: 20 by default, 100 at most.
+    pub limit: Option<u32>,
+}
+
+/// Which page of the library.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct LibraryPageParams {
+    /// Gallica URL or ARK of the document.
+    pub target: String,
+    /// The view. Not needed with the URL of a page.
+    pub view: Option<u32>,
+}
+
+/// Pages found in the library.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct LibrarySearchReport {
+    /// All the results, those not listed included.
+    pub total: u64,
+    /// Position of the next result, if there are more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<u32>,
+    /// The results, best first.
+    pub pages: Vec<LibraryHit>,
+}
+
+/// A page found in the library.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct LibraryHit {
+    /// ARK name of the document.
+    pub ark: String,
+    /// The view. Missing when the text of the document is not cut in pages:
+    /// the words are then somewhere in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<u32>,
+    /// Address on Gallica, to cite.
+    pub url: String,
+    /// Title of the document.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Its date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// The text around the words found, which are between brackets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<String>,
+}
+
+impl From<PageHit> for LibraryHit {
+    fn from(hit: PageHit) -> LibraryHit {
+        LibraryHit {
+            ark: hit.ark,
+            view: hit.view,
+            url: hit.url,
+            title: hit.title,
+            date: hit.date,
+            excerpt: hit.excerpt,
+        }
+    }
+}
+
+/// All that the library knows of a page.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct LibraryPageReport {
+    /// ARK name of the document.
+    pub ark: String,
+    /// The view.
+    pub view: u32,
+    /// Address on Gallica, to cite.
+    pub url: String,
+    /// Title of the document.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Its date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// Page number printed on the page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The image, relative to the output directory of the server.
+    pub path: String,
+    /// Tags of the user.
+    pub tags: Vec<String>,
+    /// Collections of the user it is in.
+    pub collections: Vec<String>,
+    /// Note of the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The text of Gallica (OCR), if it was saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl From<PageCard> for LibraryPageReport {
+    fn from(card: PageCard) -> LibraryPageReport {
+        LibraryPageReport {
+            ark: card.ark,
+            view: card.view,
+            url: card.url,
+            title: card.title,
+            date: card.date,
+            label: card.label,
+            path: card.path,
+            tags: card.tags,
+            collections: card.collections,
+            note: card.note,
+            text: card.text,
+        }
+    }
+}
+
 #[tool_router]
 impl Server {
     /// Search the catalogue of Gallica for documents and periodicals, by
@@ -669,6 +807,67 @@ impl Server {
         }
         session.download(&context).await.map(Json)
     }
+
+    /// Search the pages already downloaded, on the local disk: their text,
+    /// and the tags and collections of the user. Contacts nobody and costs
+    /// no request. The user updates this library with `gallica library scan`.
+    #[tool(annotations(title = "Search the local library", read_only_hint = true))]
+    pub async fn library_search(
+        &self,
+        Parameters(params): Parameters<LibrarySearchParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<LibrarySearchReport>, String> {
+        let query = PageQuery {
+            words: params.query.unwrap_or_default(),
+            within: params.within,
+            years: match params.years.as_deref() {
+                Some(years) => format::parse_years(years)?,
+                None => None,
+            },
+            tag: params.tag,
+            collection: params.collection,
+            start: params.start.unwrap_or(1).max(1),
+            limit: params
+                .limit
+                .unwrap_or(DEFAULT_PAGES)
+                .clamp(1, MAX_LIBRARY_PAGES),
+        };
+        let mut session = self.session.lock().await;
+        match session
+            .library(LibraryRequest::Search(query), &context)
+            .await?
+        {
+            LibraryAnswer::Pages(results) => Ok(Json(LibrarySearchReport {
+                total: results.total,
+                next: results.next(),
+                pages: results.hits.into_iter().map(LibraryHit::from).collect(),
+            })),
+            _ => Err("The library gave another answer.".into()),
+        }
+    }
+
+    /// Read one page of the local library: its text, and the tags, note and
+    /// collections of the user. Contacts nobody and costs no request.
+    #[tool(annotations(title = "Read a page of the local library", read_only_hint = true))]
+    pub async fn library_page(
+        &self,
+        Parameters(params): Parameters<LibraryPageParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<LibraryPageReport>, String> {
+        let ark = Ark::parse(&params.target).map_err(|e| e.to_string())?;
+        let view = params
+            .view
+            .or(ark.page())
+            .ok_or("Give the view: the URL has none.")?;
+        let mut session = self.session.lock().await;
+        match session
+            .library(LibraryRequest::Page(ark, view), &context)
+            .await?
+        {
+            LibraryAnswer::Page(card) => Ok(Json((*card).into())),
+            _ => Err("The library gave another answer.".into()),
+        }
+    }
 }
 
 #[tool_handler(
@@ -678,7 +877,8 @@ impl Server {
         BnF. Targets are Gallica URLs or ARKs: `search` finds them in the catalogue, and \
         `search_text` finds words in the text of one document. Use `info` to see what a target \
         is, `plan` to see what a download would fetch and how long it takes, then `download`. \
-        Every request \
+        `library_search` and `library_page` read what is downloaded already, at no cost. \
+        Every other request \
         counts against the quotas the BnF publishes, which this server observes by waiting: \
         calls run one at a time and a large download is slow by design. Do not call the tools \
         in a loop, and stop when a tool reports that the BnF refuses the client."
@@ -825,6 +1025,26 @@ impl Session {
         }
     }
 
+    /// Asks the library of the output directory of the server.
+    async fn library(
+        &mut self,
+        request: LibraryRequest,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<LibraryAnswer, String> {
+        self.settle().await;
+        // The call before may have downloaded to another directory.
+        self.app.state.settings = self.defaults.clone();
+        let topic = request.topic();
+        self.act(Action::Library(request));
+        loop {
+            match self.app.state.library.outcome(topic) {
+                Some(Ok(answer)) => return Ok(answer),
+                Some(Err(failure)) => return Err(failure.message),
+                None => self.next(context).await?,
+            }
+        }
+    }
+
     /// Resolves the target with these settings and, if `plan` is set, waits
     /// for the plan.
     async fn prepare(
@@ -918,12 +1138,19 @@ impl Session {
             ));
         }
         summary.push('.');
+        if state.present_count() > 0 {
+            summary.push_str(&format!(
+                " {} more are already downloaded.",
+                state.present_count()
+            ));
+        }
         Ok(PlanReport {
             target: self.target_info()?,
             variant: settings.variant.to_string(),
             variant_description: settings.variant.description(),
             output_dir: settings.output_dir.display().to_string(),
-            items_total: est.items,
+            items_total: plan.items.len(),
+            items_downloaded: state.present_count(),
             views: est.views,
             views_known: est.views_known,
             metadata_requests: est.metadata_requests,
@@ -937,11 +1164,9 @@ impl Session {
                 .iter()
                 .take(MAX_PLAN_ITEMS)
                 .map(|item| PlanEntry {
+                    downloaded: state.is_present(item.id),
                     ark: item.ark.name().to_string(),
-                    date: item
-                        .date
-                        .map(|d| d.to_string())
-                        .or_else(|| item.year.map(|y| y.to_string())),
+                    date: item.date_label(),
                     label: item.label.clone(),
                     views: item.views,
                 })

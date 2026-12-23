@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use gallica::Quotas;
 use gallica_core::{
-    Action, App, DocumentKind, Engine, Event, ItemStatus, LogBuffer, LogEntry, Lookup, Phase,
-    SearchRequest, Settings, TargetStatus, TextSearchRequest, VariantSpec,
+    Action, App, DocumentKind, Engine, Event, ItemStatus, LibraryAnswer, LibraryRequest, LogBuffer,
+    LogEntry, Lookup, PageQuery, PageSelection, Phase, SearchRequest, Settings, TargetStatus,
+    TextSearchRequest, Topic, VariantSpec,
 };
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -678,4 +679,197 @@ async fn a_blocked_search_says_so() {
         Lookup::Failed(failure) => assert!(failure.blocked),
         other => panic!("{other:?}"),
     }
+}
+
+/// From a download to a search in what it left, and a change seen by the
+/// request after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_enters_the_library() {
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(Settings {
+        save_text: true,
+        ..settings(&server, out.path())
+    });
+    h.act(Action::Library(LibraryRequest::Titles));
+    h.wait_until(|app| matches!(app.state.library.outcome(Topic::Titles), Some(Err(_))))
+        .await;
+
+    h.act(Action::SetInput("cb327110547".into()));
+    h.act(Action::Resolve);
+    h.wait_until(|app| app.state.run.phase == Phase::Ready)
+        .await;
+    h.act(Action::Start);
+    h.wait_until(|app| app.state.run.phase == Phase::Finished)
+        .await;
+    let asked = server.received_requests().await.unwrap().len();
+
+    h.act(Action::ScanLibrary);
+    // One at a time.
+    assert!(h.app.update(Action::ScanLibrary).is_empty());
+    h.wait_until(|app| app.state.library.scan.done().is_some())
+        .await;
+    let library = &h.app.state.library;
+    let report = library.scan.done().unwrap();
+    assert!(report.problems.is_empty(), "{report:?}");
+    assert!(report.documents > 0);
+    assert_eq!(report.pages, report.documents * 8);
+    assert_eq!(library.progress.done, report.documents);
+
+    h.act(Action::Library(LibraryRequest::Tag {
+        pages: vec![PageSelection {
+            ark: gallica::Ark::new("bpt6k961263c").unwrap(),
+            views: vec![1, 2],
+        }],
+        tags: vec!["vu".into()],
+        remove: false,
+    }));
+    h.act(Action::Library(LibraryRequest::Search(PageQuery {
+        tag: Some("vu".into()),
+        ..PageQuery::default()
+    })));
+    let found = |app: &App| match app.state.library.outcome(Topic::Search) {
+        Some(Ok(LibraryAnswer::Pages(results))) => Some(results.total),
+        _ => None,
+    };
+    h.wait_until(|app| found(app).is_some()).await;
+    assert_eq!(found(&h.app), Some(2));
+
+    // A change asks again what is shown, which stays there meanwhile.
+    h.act(Action::Library(LibraryRequest::Tag {
+        pages: vec![PageSelection {
+            ark: gallica::Ark::new("bpt6k961263c").unwrap(),
+            views: vec![1],
+        }],
+        tags: vec!["vu".into()],
+        remove: true,
+    }));
+    h.wait_until(|app| found(app) == Some(1)).await;
+    assert!(matches!(
+        h.app.state.library.outcome(Topic::Titles),
+        Some(Ok(LibraryAnswer::Titles(titles))) if titles.len() == 1
+    ));
+
+    // Another folder is another library.
+    let elsewhere = tempfile::tempdir().unwrap();
+    h.act(Action::SetOutputDir(elsewhere.path().to_path_buf()));
+    h.act(Action::Library(LibraryRequest::Collections));
+    assert!(h.app.state.library.get(Topic::Titles).is_none());
+    assert_eq!(h.app.state.library.scan, Lookup::Idle);
+    assert_eq!(server.received_requests().await.unwrap().len(), asked);
+}
+
+#[tokio::test]
+async fn items_left_out_are_not_downloaded() {
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(settings(&server, out.path()));
+    ready(&mut h, "cb327110547").await;
+    let leave_out = |items: &[usize], out| Action::LeaveOut {
+        items: items.to_vec(),
+        out,
+    };
+    h.act(leave_out(&[0, 1], true));
+    h.act(Action::Start);
+    assert_eq!(h.app.state.run.phase, Phase::Ready, "nothing to download");
+
+    h.act(leave_out(&[1], false));
+    assert_eq!(h.app.state.plan.as_ref().unwrap().estimate.items, 1);
+    // Another variant keeps the choice.
+    h.act(Action::SetVariant(VariantSpec::MedRes));
+    h.act(Action::SetVariant(VariantSpec::HighRes));
+    assert_eq!(h.app.state.plan.as_ref().unwrap().estimate.items, 1);
+    run(&mut h).await;
+    let state = &h.app.state;
+    assert_eq!(state.run.phase, Phase::Finished);
+    assert_eq!(state.run.items[0].status, ItemStatus::Pending);
+    assert_eq!(state.run.items[1].status, ItemStatus::Done);
+    let progress = &state.run.progress;
+    assert_eq!((progress.items_done, progress.items_total), (1, 1));
+    assert_eq!((progress.views_done, progress.views_total), (8, Some(8)));
+    let target = out.path().join("cb327110547 - Les Belles images");
+    assert!(!target.join("1921/1921-11-03 bpt6k961263c").exists());
+
+    // The job remembers it; another target does not.
+    h.act(Action::OpenJob(target.join("job.json")));
+    h.wait_until(|a| a.state.run.phase == Phase::Ready).await;
+    assert_eq!(h.app.state.left_out.len(), 1);
+    ready(&mut h, "cb327110547").await;
+    assert!(h.app.state.left_out.is_empty());
+
+    // During a run, for what has not started.
+    let elsewhere = tempfile::tempdir().unwrap();
+    h.act(Action::SetOutputDir(elsewhere.path().to_path_buf()));
+    h.act(Action::Start);
+    h.wait_until(|a| a.state.run.current == Some(0)).await;
+    h.act(leave_out(&[0, 1], true));
+    h.wait_until(|a| !a.state.run.phase.is_active()).await;
+    let run = &h.app.state.run;
+    assert_eq!(run.items[0].status, ItemStatus::Done);
+    assert_eq!(run.items[1].status, ItemStatus::Pending);
+    assert_eq!(run.progress.items_total, 1);
+}
+
+#[tokio::test]
+async fn a_plan_knows_what_is_there_already() {
+    let server = mock_gallica().await;
+    let out = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(settings(&server, out.path()));
+    let statuses = |app: &App| {
+        app.state
+            .run
+            .items
+            .iter()
+            .map(|i| i.status)
+            .collect::<Vec<_>>()
+    };
+    let to_download = |app: &App| app.state.plan.as_ref().unwrap().estimate.items;
+    use ItemStatus::{Done, Pending, Skipped};
+    ready(&mut h, "cb327110547").await;
+    h.act(Action::LeaveOut {
+        items: vec![1],
+        out: true,
+    });
+    run(&mut h).await;
+    assert_eq!(statuses(&h.app), [Done, Pending]);
+
+    // The same target again.
+    ready(&mut h, "cb327110547").await;
+    assert_eq!(statuses(&h.app), [Skipped, Pending]);
+    assert_eq!(h.app.state.run.items[0].done_views, 8);
+    assert_eq!(to_download(&h.app), 1);
+
+    // Another quality, or replacing the files, downloads it again.
+    for (other, back) in [
+        (
+            Action::SetVariant(VariantSpec::MedRes),
+            Action::SetVariant(VariantSpec::HighRes),
+        ),
+        (Action::SetOverwrite(true), Action::SetOverwrite(false)),
+        (Action::SetSaveText(true), Action::SetSaveText(false)),
+    ] {
+        h.act(other);
+        assert_eq!(to_download(&h.app), 2);
+        h.act(back);
+        h.wait_until(|app| to_download(app) == 1).await;
+        assert_eq!(statuses(&h.app), [Skipped, Pending]);
+    }
+
+    // Only the other one is fetched.
+    let before = server.received_requests().await.unwrap().len();
+    run(&mut h).await;
+    assert_eq!(statuses(&h.app), [Skipped, Done]);
+    let progress = &h.app.state.run.progress;
+    assert_eq!((progress.items_done, progress.items_total), (2, 2));
+    assert_eq!((progress.views_done, progress.views_total), (16, Some(16)));
+    let asked = server.received_requests().await.unwrap();
+    let asked = asked[before..].iter().map(|r| r.url.to_string());
+    assert!(!asked.into_iter().any(|url| url.contains("bpt6k961263c")));
+
+    // Also from the job.
+    let target = out.path().join("cb327110547 - Les Belles images");
+    h.act(Action::OpenJob(target.join("job.json")));
+    h.wait_until(|app| statuses(app) == [Skipped, Skipped])
+        .await;
+    assert_eq!(to_download(&h.app), 0);
 }

@@ -27,4 +27,5 @@
 	tracing.workspace = true
 
 [dev-dependencies]
+egui_kittest.workspace = true
 	tempfile = "3"

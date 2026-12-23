@@ -2,9 +2,13 @@
 
 Bulk downloader for Gallica (the BnF's digital library). `README.md` covers
 usage, `CONTRIBUTING.md` building and releasing, `docs/SPEC.md` the
-application design. `docs/SPEC-LIBRARY.md` is a proposal for a research
-library (index, AI analysis, search, reader): none of it is implemented. The spec's code blocks are
-sketches: where they differ from the code, the code is right.
+application design. `docs/SPEC-LIBRARY.md` specifies a research library: the
+index, keyword search, annotations and collections are implemented
+(`gallica_core::library`, `gallica library`, `gallica-gui/src/library`), the AI
+analysis is not. The spec's code blocks are sketches: where they differ from
+the code, the code is right. `crates/gallica-gui/DESIGN.md` says how the GUI
+looks and which component to use: read it before changing the GUI, and update
+it with the components.
 
 ## Commands
 
@@ -72,6 +76,9 @@ Behaviour to preserve:
 - Re-running a target resumes it: existing images are skipped, and an issue with
   a matching `done.json` costs no request. Changing the output layout or
   `done.json` breaks this for existing downloads.
+- `library.sqlite` holds what the user wrote (tags, notes, collections): a scan
+  rebuilds the rest and never deletes those. Only `library/store.rs` knows the
+  database. A released migration is never edited, another one is added.
 - HTTP 403 means blocked and stops the run. 429 is a quota and is retried.
 - Headless exit codes: 0 success, 1 some items failed, 2 bad arguments, 3 blocked.
 
@@ -87,8 +94,10 @@ Behaviour to preserve:
   crate needs them.
 - The tests of `gallica-mcp` over a mock Gallica are in `crates/gallica-tui/tests/mcp.rs`,
   beside the mock they share with the headless tests.
-- The TUI is tested with ratatui's `TestBackend`. The GUI has almost no tests:
-  say so when a GUI change has not been checked by eye.
+- The TUI is tested with ratatui's `TestBackend`. The library
+  of the GUI is tested by clicking through it with `egui_kittest`. The rest of
+  the GUI has almost no tests: say so when a GUI change has not been checked by
+  eye.
 
 ## Dependencies and packaging
 

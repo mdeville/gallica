@@ -31,4 +31,4 @@ expression: "render(100, 30, &mut ui, &app)"
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-↑↓ select · r retry failed · s start · ? help · q quit
+↑↓ select · x leave out · r retry failed · s start · ? help · q quit

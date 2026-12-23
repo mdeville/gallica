@@ -1,6 +1,7 @@
 //! The application state: everything a front end needs to draw.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::format;
+use crate::library::LibraryState;
 use crate::search::Searches;
 use crate::settings::Settings;
 
@@ -25,12 +27,46 @@ pub struct AppState {
     pub settings: Settings,
     /// What a run would download, once planned.
     pub plan: Option<Arc<Plan>>,
+    /// The documents of the plan the user does not want. By ARK: they stay
+    /// out when the plan is built again.
+    pub left_out: HashSet<Ark>,
     /// The current or last run.
     pub run: Run,
     /// The searches, which go on beside the rest.
     pub search: Searches,
+    /// The library of the output directory.
+    pub library: LibraryState,
     /// Set once the user asked to quit.
     pub quit: bool,
+}
+
+impl AppState {
+    /// `true` when the user does not want an item of the plan.
+    pub fn is_left_out(&self, item: &PlanItem) -> bool {
+        self.left_out.contains(&item.ark)
+    }
+
+    /// `true` when an item is on disk already with these settings, and was not
+    /// downloaded by the current run.
+    pub fn is_present(&self, id: ItemId) -> bool {
+        let item = self.run.items.get(id);
+        item.is_some_and(|it| it.status == ItemStatus::Skipped)
+    }
+
+    /// Number of items on disk already, as [`AppState::is_present`].
+    pub fn present_count(&self) -> usize {
+        (0..self.run.items.len())
+            .filter(|id| self.is_present(*id))
+            .count()
+    }
+
+    /// What to show as the state of an item.
+    pub fn status_label(&self, item: &PlanItem) -> Cow<'static, str> {
+        match self.run.items.get(item.id).map(|it| it.status) {
+            Some(ItemStatus::Pending) | None if self.is_left_out(item) => t!("left out"),
+            status => status.unwrap_or_default().label(),
+        }
+    }
 }
 
 /// The target input and its resolution.
@@ -178,6 +214,14 @@ pub struct PlanItem {
     pub label: String,
     /// Number of views, when already known.
     pub views: Option<u32>,
+}
+
+impl PlanItem {
+    /// When it was published, as far as known: the day, else the year.
+    pub fn date_label(&self) -> Option<String> {
+        let year = || self.year.map(|year| year.to_string());
+        self.date.map(|date| date.to_string()).or_else(year)
+    }
 }
 
 /// Cost estimate of a plan.

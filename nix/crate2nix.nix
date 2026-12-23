@@ -43,6 +43,12 @@ let
         # `--help`.
         defaultCrateOverrides =
           pkgs.defaultCrateOverrides
+          # nixpkgs would link its own SQLite, from /nix/store: the macOS
+          # release must run without it. Without this override the crate
+          # builds the one it bundles.
+          // {
+            libsqlite3-sys = _: { };
+          }
           // lib.mapAttrs (_: crate: _: { inherit (crate.meta) description; }) members;
       };
 

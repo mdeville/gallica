@@ -1,5 +1,5 @@
 //! The `gallica` binary: headless commands (`info`, `plan`, `download`,
-//! `search`, `search-text`), the
+//! `search`, `search-text`, `library`), the
 //! MCP server (`mcp`) and the terminal UI (`tui`).
 
 // The translations of the messages of this crate, by their English text.
@@ -7,6 +7,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 pub mod cli;
 pub mod headless;
+pub mod library;
 pub mod mcp;
 pub mod tui;
 
@@ -74,6 +75,7 @@ where
                 | Command::Download { .. }
                 | Command::Search { .. }
                 | Command::SearchText { .. }
+                | Command::Library(_)
         )
     );
     let printer = headless::Printer::default();
@@ -140,6 +142,7 @@ where
             };
             runtime.block_on(headless::search_text(&cli, request))
         }
+        Some(Command::Library(args)) => runtime.block_on(library::run(&cli, &printer, &args)),
         Some(Command::Mcp(args)) => runtime.block_on(mcp::run(&cli, &args)),
         Some(Command::Tui { target }) => runtime.block_on(tui::run(&cli, buffer, target)),
         None => runtime.block_on(tui::run(&cli, buffer, None)),

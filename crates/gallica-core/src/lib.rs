@@ -22,6 +22,7 @@ pub mod format;
 pub mod job;
 pub mod lang;
 pub mod layout;
+pub mod library;
 pub mod log;
 pub mod messages;
 pub mod plan;
@@ -33,14 +34,18 @@ pub mod state;
 pub use app::App;
 pub use engine::Engine;
 pub use lang::Language;
+pub use library::{
+    LibraryAnswer, LibraryRequest, LibraryState, PageQuery, PageSelection, ScanProgress,
+    ScanReport, Topic,
+};
 pub use log::{LogBuffer, LogEntry, LogLevel, Verbosity};
-pub use messages::{Action, Command, Event, Failure, ItemOutcome, RequestId};
+pub use messages::{Action, Command, Event, Failure, ItemOutcome, Present, RequestId};
 pub use prompt::Confirm;
 pub use search::{
     DocumentKind, Lookup, SearchForm, SearchHit, SearchPage, SearchRequest, Searches, TextMatches,
     TextSearchRequest,
 };
-pub use settings::{Settings, VariantSpec};
+pub use settings::{Settings, Theme, VariantSpec};
 pub use state::{
     AppState, Estimate, ItemId, ItemState, ItemStatus, Phase, Plan, PlanItem, Progress, Resolved,
     Run, Target, TargetStatus,

@@ -173,6 +173,7 @@ file keeps them.
 
 ```toml
 language = "fr"                      # of the messages; the one of the system when absent
+theme = "dark"                       # of the desktop application: light | dark; as the system when absent
 contact = "you@example.org"          # appended to the User-Agent; required before a run
 output_dir = "~/Gallica"
 variant = "highres"                   # highres | medres | width:<px> | full
@@ -343,7 +344,8 @@ Both front ends show the same six panels, fed from the same `AppState`:
 
 Keys: `Tab`/`Shift-Tab` move focus between panels, `Enter` activates (resolve
 in Target, edit in Settings, show details in Queue), `↑↓` navigate, `s` start,
-`p` pause/resume, `c` cancel (confirmation), `r` retry failed, `?` help
+`p` pause/resume, `c` cancel (confirmation), `r` retry failed, `x` leave the
+selected item of the queue out, `?` help
 overlay, `/` search (5.3), `q` quit (confirmation while running).
 Full-resolution runs open a confirmation dialog with the time estimate.
 
@@ -352,12 +354,42 @@ Full-resolution runs open a confirmation dialog with the time estimate.
 - `TopBottomPanel::top`: Target (text field, Resolve button, status).
 - `SidePanel::left` (resizable): Details above Settings; a native folder
   picker for the output directory (`rfd`, see open questions).
-- `CentralPanel`: Queue as a `TableBuilder` with a selectable row; the selected
-  item shows its views as thumbnails when `done`.
+- `CentralPanel`: Queue as a `TableBuilder`. A checkbox leaves an item out of
+  the download, also during a run if it has not started. Shift and Ctrl select
+  several rows, and the context menu acts on all of them (`list.rs`, shared
+  with the documents of the library and the results of the catalogue). The items on disk already with the same
+  settings are shown as skipped and do not count in the estimate: the engine
+  looks them up when it plans, and again when the variant, the text, the
+  overwriting or the folder changes. The row clicked last
+  shows its views below, once on disk, in the grid of pages that the library
+  uses too (`gallery.rs`); a click opens one in the library.
 - `TopBottomPanel::bottom`: Progress with buttons, and a collapsible Log.
 - Menu: File (Search the catalogue, Open job, Start or Stop MCP server,
   Settings file location, Quit), Help (About, the BnF quotas page). While the
   MCP server runs, its address shows at the right of the menu bar.
+
+The menu bar starts with a switch between these panels, "Downloads", and the
+"Library", which takes the whole window (SPEC-LIBRARY.md, 8.3):
+
+- Documents: the titles on the left, the documents of the one selected, and
+  the pages of a document as small images.
+- Search the pages: words and filters, the pages found. Ticking some adds them
+  to a collection.
+- Collections: the pages of each, to take out or export as CSV or JSON.
+- A page, opened from any of them: the image with zoom and pan, and beside it
+  the tags, the collections, the note (saved when its field or the page is
+  left) and the text. `←→` turn the page, `Esc` goes back.
+
+The context menu of a document reads it, opens its folder, makes it the target
+or deletes it from the disk, once confirmed and never during a run. Several
+documents can be selected and deleted, and the menu of a title deletes all of
+them, with the folder if nothing else is in it. What was written about the
+pages stays.
+
+Once there is a library, it is scanned when it is first shown, after each run,
+and every minute at most while it is shown or items are being downloaded.
+Opening a page from the downloads scans as well, and makes the library if there
+is none.
 
 ### 5.3 Search window
 
@@ -403,6 +435,8 @@ gallica search [WORDS] [--title T] [--author A] [--kind K] [--years A-B]
                                                print one page of catalogue results
 gallica search-text <target> WORDS [--view N]  print the pages of a document
                                                that match, or the words on a view
+gallica library <command>                      what was downloaded: scan, search,
+                                               annotate (SPEC-LIBRARY.md, 8.1)
 gallica tui [<target>]                         the terminal UI
 gallica mcp [--listen ADDR] [--token-file F] [--allowed-host H]
                                                MCP server on stdin and stdout, or HTTP
@@ -415,7 +449,8 @@ estimate. Exit codes: 0 success, 1 some items failed, 2 bad arguments,
 level (see 4.8).
 
 `mcp` serves the Model Context Protocol (the `rmcp` crate) with the tools
-`search`, `search_text`, `info`, `plan` and `download`. They drive one `App` and one `Engine` for the
+`search`, `search_text`, `info`, `plan` and `download`, and those of the
+library (SPEC-LIBRARY.md, 8.2). They drive one `App` and one `Engine` for the
 whole session, one call at a time, so that every call counts against the same
 quotas. The settings in force at start are the defaults of each call; what a
 call changes is neither kept for the next nor saved. `info` does not build the

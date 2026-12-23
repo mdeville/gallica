@@ -1,5 +1,7 @@
 //! Drawing the six panels and the search window.
 
+use std::borrow::Cow;
+
 use gallica_core::{
     AppState, ItemState, ItemStatus, LogLevel, Lookup, Phase, PlanItem, SearchPage, TargetStatus,
     format,
@@ -75,7 +77,8 @@ fn help() -> String {
         ("c", t!("cancel the run")),
         ("r", t!("retry failed items")),
         ("/", t!("search the catalogue of Gallica")),
-        ("x", t!("clear the log (Log panel)")),
+        ("x", t!("Queue: leave out / take back the selected item")),
+        ("", t!("Log: clear")),
         ("L", t!("next language")),
         ("?", t!("this help")),
         ("q", t!("quit")),
@@ -295,7 +298,7 @@ fn draw_queue(frame: &mut Frame, area: Rect, ui: &mut UiState, app: &AppState) {
         .enumerate()
         .skip(first)
         .take(height)
-        .map(|(i, item)| queue_row(item, app.run.items.get(i)));
+        .map(|(i, item)| queue_row(item, app.run.items.get(i), app.status_label(item)));
     let header = Row::new(vec![
         t!("date"),
         "ark".into(),
@@ -339,14 +342,14 @@ fn first_row(current: usize, selected: Option<usize>, height: usize, len: usize)
     first.min(len.saturating_sub(height))
 }
 
-fn queue_row<'a>(item: &'a PlanItem, state: Option<&ItemState>) -> Row<'a> {
+fn queue_row<'a>(
+    item: &'a PlanItem,
+    state: Option<&ItemState>,
+    status: Cow<'static, str>,
+) -> Row<'a> {
     let default = ItemState::default();
     let st = state.unwrap_or(&default);
-    let date = item
-        .date
-        .map(|d| d.to_string())
-        .or_else(|| item.year.map(|y| y.to_string()))
-        .unwrap_or_default();
+    let date = item.date_label().unwrap_or_default();
     let total = st.total_views.or(item.views);
     let views = total
         .map(|t| format!("{}/{t}", st.done_views))
@@ -369,7 +372,7 @@ fn queue_row<'a>(item: &'a PlanItem, state: Option<&ItemState>) -> Row<'a> {
         Cell::from(date),
         Cell::from(item.ark.name()),
         Cell::from(views),
-        Cell::from(Span::styled(st.status.label(), status_style)),
+        Cell::from(Span::styled(status, status_style)),
         Cell::from(bar),
     ])
 }
@@ -447,7 +450,9 @@ fn draw_footer(frame: &mut Frame, area: Rect, ui: &UiState, app: &AppState) {
             (Focus::Settings, _) => {
                 t!("↑↓ row · Enter edit/toggle · ←→ variant · s start · ? help · q quit")
             }
-            (Focus::Queue, _) => t!("↑↓ select · r retry failed · s start · ? help · q quit"),
+            (Focus::Queue, _) => {
+                t!("↑↓ select · x leave out · r retry failed · s start · ? help · q quit")
+            }
             (Focus::Log, _) => t!("↑↓ scroll · x clear · s start · ? help · q quit"),
         }
     };

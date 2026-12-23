@@ -7,9 +7,18 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 mod app;
 mod fonts;
+mod gallery;
+mod library;
+mod list;
+mod menu;
 mod panels;
+mod picker;
+mod queue;
 mod state;
+mod theme;
 mod thumbs;
+mod viewer;
+mod widgets;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

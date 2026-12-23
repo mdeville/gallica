@@ -263,3 +263,95 @@ fn a_blocked_search_exits_with_3() {
         assert_eq!(run(&args), ExitCode::from(gallica_tui::EXIT_BLOCKED));
     }
 }
+
+#[test]
+fn library_commands() {
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path().to_str().unwrap();
+    let config = out.path().join("config.toml");
+    let library = |args: &[&str]| {
+        let mut full = vec!["library"];
+        full.extend(args);
+        full.extend(["--out", dir, "--config", config.to_str().unwrap()]);
+        run(&full)
+    };
+    let usage = ExitCode::from(gallica_tui::EXIT_USAGE);
+    // Not before a scan.
+    assert_eq!(library(&["list"]), usage);
+
+    let folder = common::issue_with_text(out.path());
+    let ark = "bpt6k961263c";
+    let csv = out.path().join("corpus.csv");
+    let csv = csv.to_str().unwrap();
+    let backup = out.path().join("backup.jsonl.gz");
+    let backup = backup.to_str().unwrap();
+    for args in [
+        &["scan"][..],
+        &["scan", "--json"],
+        &["list"],
+        &["list", "cb327110547"],
+        &[
+            "search",
+            "l'chevalier",
+            "--years",
+            "1923",
+            "--in",
+            "belles images",
+        ],
+        &["search", "chevalier", "--json"],
+        &["show", ark, "2"],
+        &[
+            "show",
+            "https://gallica.bnf.fr/ark:/12148/bpt6k961263c/f2.item",
+        ],
+        &["tag", ark, "1-3", "Moyen Âge", "chevaliers"],
+        &["tag", ark, "3", "chevaliers", "--remove"],
+        &["note", ark, "2", "à", "revoir"],
+        &["note", ark, "2", "--remove"],
+        &["collection", "add", "Corpus", ark, "1,2"],
+        &["collection", "remove", "Corpus", ark, "1"],
+        &["collection", "list"],
+        &["collection", "export", "Corpus", csv],
+        &[
+            "collection",
+            "export",
+            "Corpus",
+            csv,
+            "--format",
+            "json",
+            "--overwrite",
+        ],
+        &["export", backup],
+        &["collection", "delete", "Corpus"],
+        &["import", backup],
+        &["search", "--collection", "corpus"],
+    ] {
+        assert_eq!(library(args), ExitCode::SUCCESS, "{args:?}");
+    }
+    let json = std::fs::read_to_string(csv).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json.as_array().unwrap().len(), 1);
+    assert_eq!(
+        json[0]["tags"],
+        serde_json::json!(["chevaliers", "Moyen Âge"])
+    );
+
+    for args in [
+        &["show", ark][..],
+        &["show", ark, "9"],
+        &["list", "bpt6k0"],
+        &["tag", ark, "3-1", "x"],
+        &["note", ark, "2"],
+        &["search"],
+        &["export", backup],
+        &["collection", "export", "Corpus", backup],
+        &["collection", "delete", "Autre"],
+    ] {
+        assert_eq!(library(args), usage, "{args:?}");
+    }
+
+    // What cannot be read is a failure in part.
+    std::fs::write(out.path().join(folder).join("metadata.json"), "{").unwrap();
+    let partial = ExitCode::from(gallica_tui::EXIT_PARTIAL);
+    assert_eq!(library(&["scan"]), partial);
+}

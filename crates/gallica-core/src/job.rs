@@ -30,6 +30,10 @@ pub struct JobFile {
     pub settings: Settings,
     /// The plan.
     pub plan: Arc<Plan>,
+    /// The documents of the plan left out by the user. Missing from the
+    /// files of older versions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<Ark>,
     /// Unix time of the save.
     pub saved_at: u64,
 }

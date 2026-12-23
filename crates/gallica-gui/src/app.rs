@@ -3,11 +3,15 @@
 use std::sync::mpsc;
 
 use gallica_core::engine::EventReceiver;
-use gallica_core::{Action, App, Confirm, Engine, Event, LogBuffer, LogLevel, lang};
+use gallica_core::{
+    Action, App, Confirm, Engine, Event, ItemOutcome, LibraryAnswer, LogBuffer, LogLevel, Theme,
+    lang,
+};
 use rust_i18n::t;
 
-use crate::panels;
+use crate::library;
 use crate::state::GuiState;
+use crate::{panels, queue, theme};
 
 /// The application.
 pub struct GuiApp {
@@ -47,7 +51,27 @@ impl GuiApp {
                 ctx.request_repaint();
             }
         });
-        let mut app = GuiApp {
+        let mut app = GuiApp::with_events(core, engine, events, handle, log);
+        app.gui.buffers.sync_from(&app.core.state);
+        app.dress(&cc.egui_ctx);
+        app.load_font(&cc.egui_ctx, lang::current());
+        if let Some(t) = target {
+            app.dispatch(Action::SetInput(t));
+            app.dispatch(Action::Resolve);
+            app.gui.buffers.target = app.core.state.target.input.clone();
+        }
+        app
+    }
+
+    /// The application, given the events of its engine.
+    pub fn with_events(
+        core: App,
+        engine: Engine,
+        events: mpsc::Receiver<Event>,
+        handle: tokio::runtime::Handle,
+        log: LogBuffer,
+    ) -> GuiApp {
+        GuiApp {
             core,
             engine,
             gui: GuiState {
@@ -57,15 +81,21 @@ impl GuiApp {
             log,
             events,
             handle,
-        };
-        app.gui.buffers.sync_from(&app.core.state);
-        app.load_font(&cc.egui_ctx, lang::current());
-        if let Some(t) = target {
-            app.dispatch(Action::SetInput(t));
-            app.dispatch(Action::Resolve);
-            app.gui.buffers.target = app.core.state.target.input.clone();
         }
-        app
+    }
+
+    /// Gives the application its font and its colours.
+    pub fn dress(&mut self, ctx: &egui::Context) {
+        self.gui.fonts.install(ctx);
+        theme::install(ctx);
+        ctx.set_theme(preference(self.core.state.settings.theme));
+    }
+
+    /// Changes the colours of the application; `None` is those of the
+    /// system.
+    pub fn set_theme(&mut self, ctx: &egui::Context, theme: Option<Theme>) {
+        self.dispatch(Action::SetTheme(theme));
+        ctx.set_theme(preference(theme));
     }
 
     /// Changes the language of the application; `None` is the one of the
@@ -94,16 +124,53 @@ impl GuiApp {
         }
     }
 
-    fn pump_events(&mut self) {
+    /// Makes a URL or an ARK the target, and looks it up.
+    pub fn set_target(&mut self, target: String) {
+        self.gui.buffers.target.clone_from(&target);
+        self.dispatch(Action::SetInput(target));
+        self.dispatch(Action::Resolve);
+    }
+
+    /// Takes in what the engine reported since the last frame.
+    pub fn pump_events(&mut self) {
         let mut resync = false;
         while let Ok(event) = self.events.try_recv() {
             if matches!(event, Event::JobLoaded { result: Ok(_), .. }) {
                 resync = true;
             }
+            if matches!(event, Event::JobLoaded { .. } | Event::Planned { .. }) {
+                self.gui.selection.clear();
+            }
+            if let Event::ItemFinished {
+                result: Ok(ItemOutcome::Done),
+                ..
+            } = event
+            {
+                library::downloaded(self);
+            }
+            let run_over = matches!(event, Event::RunFinished { .. });
+            let scanned = matches!(event, Event::LibraryScanned { .. });
+            let deleted = matches!(
+                event,
+                Event::LibraryAnswered {
+                    result: Ok(LibraryAnswer::Deleted(_)),
+                    ..
+                }
+            );
             for cmd in self.core.apply(event) {
                 self.engine.execute(cmd);
             }
+            if run_over {
+                library::after_run(self);
+            }
+            if deleted {
+                library::deleted(self);
+            }
+            if scanned {
+                library::scanned(self);
+            }
         }
+        library::refresh(self);
         if resync {
             self.gui.buffers.sync_from(&self.core.state);
         }
@@ -111,26 +178,12 @@ impl GuiApp {
         if self.gui.mcp.as_ref().is_some_and(|mcp| mcp.is_finished()) {
             self.gui.mcp = None;
         }
-        if let Some(rx) = &self.gui.folder_picker {
-            match rx.try_recv() {
-                Ok(Some(path)) => {
-                    self.gui.folder_picker = None;
-                    self.gui.buffers.output_dir = path.display().to_string();
-                    self.dispatch(Action::SetOutputDir(path));
-                }
-                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.gui.folder_picker = None,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
+        if let Some(path) = self.gui.folder_picker.take() {
+            self.gui.buffers.output_dir = path.display().to_string();
+            self.dispatch(Action::SetOutputDir(path));
         }
-        if let Some(rx) = &self.gui.job_picker {
-            match rx.try_recv() {
-                Ok(Some(path)) => {
-                    self.gui.job_picker = None;
-                    self.dispatch(Action::OpenJob(path));
-                }
-                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.gui.job_picker = None,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
+        if let Some(path) = self.gui.job_picker.take() {
+            self.dispatch(Action::OpenJob(path));
         }
     }
 
@@ -166,6 +219,23 @@ impl GuiApp {
     pub fn stop_mcp(&mut self) {
         // Dropping it stops it.
         self.gui.mcp = None;
+    }
+
+    /// Draws the panels and the windows.
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.gui.thumbnails.poll(&ctx);
+        panels::menu_bar(self, ui);
+        if self.gui.library.open {
+            library::library(self, ui);
+        } else {
+            panels::target_panel(self, ui);
+            panels::side_panel(self, ui);
+            panels::bottom_panel(self, ui);
+            queue::queue_panel(self, ui);
+        }
+        panels::dialogs(self, &ctx);
+        panels::search_window(self, &ctx);
     }
 
     /// Asks before quitting if a run is active, else quits.
@@ -204,19 +274,15 @@ impl eframe::App for GuiApp {
 
     /// The runtime stops right after: the settings must be on disk by then.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // One may be edited as the window closes.
+        library::save_note(self);
         let handle = self.handle.clone();
         handle.block_on(self.engine.finish_saves());
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        panels::menu_bar(self, ui);
-        panels::target_panel(self, ui);
-        panels::side_panel(self, ui);
-        panels::bottom_panel(self, ui);
-        panels::queue_panel(self, ui);
-        panels::dialogs(self, &ctx);
-        panels::search_window(self, &ctx);
+        self.draw(ui);
 
         if self.core.state.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -235,4 +301,12 @@ impl eframe::App for GuiApp {
 /// Convenience for panels: log a line without going through the engine.
 pub fn warn(app: &mut GuiApp, message: impl Into<String>) {
     app.core.log(LogLevel::Warn, message);
+}
+
+fn preference(theme: Option<Theme>) -> egui::ThemePreference {
+    match theme {
+        None => egui::ThemePreference::System,
+        Some(Theme::Light) => egui::ThemePreference::Light,
+        Some(Theme::Dark) => egui::ThemePreference::Dark,
+    }
 }
